@@ -249,15 +249,56 @@ the screen), so it is emitted between it and the row below it.
 
 ## BookMyShow
 
-BookMyShow draws the grid into a `<canvas>`, so there are no seat elements to
-read on most venues. Two files handle it:
+BookMyShow draws its seat map with **Konva**, and every seat is a `Group` whose
+`attrs.seatObj` is the page's own decoded seat record. That is the primary
+source: exact ids, exact rows, exact printed numbers, exact prices, exact
+positions. Canvas draw-call scraping is kept as the fallback for a build with no
+`window.Konva` (the local fixtures, and any A/B build that is not Konva), and the
+DOM path stays for a venue that renders real elements.
 
 | File | World | Role |
 | --- | --- | --- |
-| `bmsCanvasHook.js` | `MAIN`, `document_start` | Wraps a fixed list of `CanvasRenderingContext2D` methods and records what was drawn |
-| `bmsParser.js` | isolated, `document_idle` | Turns either the recorded draw calls or the DOM into the viewer payload |
+| `bmsCanvasHook.js` | `MAIN`, `document_start` | Reads the Konva stage on demand, and wraps the canvas methods as a fallback |
+| `bmsParser.js` | isolated, `document_idle` | Turns the Konva seats, the recorded draw calls or the DOM into the viewer payload |
 
-### What the hook records
+### The Konva scene graph
+
+`window.Konva.stages` holds every stage on the page. The reader picks the one
+with the most `attrs.seatObj` groups (falling back to the largest by stage area),
+which is the room and not the minimap, then reads each seat directly:
+
+| Field | Source |
+| --- | --- |
+| `seatId` | `seatObj.seatId`, also used as `domKey` |
+| `rowLabel` | `seatObj.rowNumber` |
+| `label` | `seatObj.displaySeatNumber`, else `cinemaSeatNumber`, else the child `Text` |
+| `price` | `seatObj.curPrice` |
+| `x`, `y` | `group.x() + rect.x()`, unzoomed stage coordinates |
+| `fill`, `stroke` | the child `Rect`'s attrs |
+| status | fill first (solid green is `selected`), then `seatType`, then `seatStatus` (1 on sale, 2 taken) |
+
+Because the coordinates are the page's own and are not the current transform, a
+pinch zoom, a pan, a showtime switch inside the SPA or a mobile re-layout cannot
+change what the reader reports. A snapshot is taken **on demand**, when the user
+clicks, so nothing depends on having caught the first paint.
+
+Tier headers and the screen caption come from the same stage: `Text` nodes that
+are not inside a seat group, and an `Image` whose `alt` names the screen. The
+caption's height decides `screenPosition`, so a flipped map is not silently
+inverted.
+
+Clicking a seat in 3D sends `cineview:bms-click-seat` with the seat id; the main
+world finds that exact group, fires its own `click` and `tap`, and falls back to
+a pointer sequence at the seat's live screen position only if the page ignored
+it. The room is re-read after 120ms and the statuses are sent back, so the two
+surfaces agree on what the page actually did.
+
+```
+[CineView 3D BMS] source=konva seats=274 rows=12 avail=40 booked=234 selected=0
+  screen=bottom stages=2 tiers=3D EXECUTIVE 212 | 3D GOLD 330
+```
+
+### What the canvas fallback records
 
 `clearRect`, `beginPath`, `rect`, `roundRect`, `moveTo`, `lineTo`, `arcTo`,
 `fill`, `stroke`, `fillRect`, `strokeRect` and `fillText`. Every recorded
@@ -321,15 +362,20 @@ so nearly every sold chair read as available.
 
 ### Diagnostics
 
-Every parse logs one line:
+Every parse logs one line, and a Konva parse logs its own because it is a
+different kind of evidence:
 
 ```
+[CineView 3D BMS] source=konva seats=274 rows=12 avail=40 booked=234 selected=0
+screen=bottom stages=2 tiers=3D EXECUTIVE 212 | 3D GOLD 330
 [CineView 3D BMS] source=canvas boxes=274 texts=289 dupes=0 seats=274 rows=12
 labels=AA,A,B,C,D,E,F,H,I,J,Z status=263/9/2 tiers=3D EXECUTIVE 212 | 3D GOLD 330
 ```
 
-`boxes` and `texts` are what the capture held, `dupes` is how many coincident
-boxes were folded together, and `status` is available / booked / selected.
+`avail`, `booked` and `selected` are exact counts from the page's own records.
+On the canvas fallback, `boxes` and `texts` are what the capture held, `dupes`
+is how many coincident boxes were folded together, and `status` is available /
+booked / selected.
 
 ### Coordinates
 
@@ -417,8 +463,8 @@ mapping exists for.
 | `manifest.json` | MV3 declaration: permissions, content scripts, popup, icons |
 | `routes.js` | The single URL allowlist: BookMyShow and District seat-layout routes, plus the local test pages |
 | `metadata.js` | Header text: leaf joining, chrome stripping, time and screen separation |
-| `bmsCanvasHook.js` | Main-world canvas recorder, `document_start`, BookMyShow only |
-| `bmsParser.js` | BookMyShow parser: canvas pairing, colours, rows, tiers, click targets |
+| `bmsCanvasHook.js` | Main-world Konva reader and canvas recorder, `document_start`, BookMyShow only |
+| `bmsParser.js` | BookMyShow parser: Konva first, then DOM, then canvas pairing |
 | `seatParser.js` | Scopes, filters and measures the grid into the payload above |
 | `layoutCache.js` | `chrome.storage.local` structure cache, hit/miss/merge |
 | `content.js` | Route watcher, the one button, the overlay, the selection mirror |

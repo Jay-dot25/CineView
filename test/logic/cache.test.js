@@ -182,7 +182,7 @@ C.load({ site: "bookmyshow", theatreName: "INOX LEPL Icon", screenName: "Audi 2"
 function done() {
   /* ------------------------------------------------------------------ */
 console.log("\nschema version guard");
-check("the schema is version 5", C.CACHE_VERSION === 5, C.CACHE_VERSION);
+check("the schema is version 6", C.CACHE_VERSION === 6, C.CACHE_VERSION);
 {
   // An entry written by the 399-seat parser must never be served again.
   const stale = {
@@ -211,7 +211,7 @@ check("the schema is version 5", C.CACHE_VERSION === 5, C.CACHE_VERSION);
   };
   C.save({ site: "bookmyshow", theatreName: "Capital Cinemas", screenName: "SC 3", sourceUrl: BMS_URL, payload, fingerprint: "ff" }, () => {
     const rec = backing["bms:CCTL:capital cinemas:sc 3"];
-    check("a saved entry records version 5", rec && rec.version === 5, rec && rec.version);
+    check("a saved entry records version 6", rec && rec.version === 6, rec && rec.version);
     check("a saved entry records its venue code", rec && rec.venueCode === "CCTL", rec && rec.venueCode);
     C.load({ site: "bookmyshow", theatreName: "Capital Cinemas", screenName: "SC 3", sourceUrl: BMS_URL }, "ff", (hit) => {
       check("a current-version entry still hits", hit.hit === true);

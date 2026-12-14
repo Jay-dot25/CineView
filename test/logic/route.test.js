@@ -413,6 +413,23 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     check("and the listener does not keep the channel open", returned === false, returned);
   }
 
+  /* ---------------------------------------------------------------- */
+  console.log("\nkonva click-back: the content script asks the main world by seat id");
+  {
+    const contentSrc = fs.readFileSync(path.join(__dirname, "..", "..", "extension/content.js"), "utf8");
+    const hookSrc = fs.readFileSync(path.join(__dirname, "..", "..", "extension/bmsCanvasHook.js"), "utf8");
+    check("the content script posts a click request with a seat id",
+      /cineview:bms-click-seat/.test(contentSrc) && /seatId: seatId/.test(contentSrc));
+    check("it waits for the reply before re-reading the room",
+      /CLICK_RESPONSE/.test(contentSrc) && /requestSeatClick/.test(contentSrc));
+    check("a konva action is handled before the canvas and DOM paths",
+      contentSrc.indexOf('action.kind === "konva"') < contentSrc.indexOf('action.kind === "canvas"'));
+    check("the main world answers on the click channel",
+      hookSrc.indexOf("CLICK_REQUEST") >= 0 && hookSrc.indexOf("clickKonvaSeat") >= 0);
+    check("the reply is matched to its request",
+      /clicked.requestId = data.requestId/.test(hookSrc));
+  }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

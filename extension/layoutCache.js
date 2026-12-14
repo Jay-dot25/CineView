@@ -44,11 +44,15 @@
    * (`CPVJ`) was served the room saved from Capital Cinemas Trendset Mall
    * (`CCTL`): the two print the same screen name. v5 keys on the site and the
    * BookMyShow venue code as well.
+   * v5 was still written from reconstructed draw calls, so its seats carry the
+   * geometry a canvas read could only approximate. v6 is read from the page's
+   * own Konva scene graph, where every seat has a real id, row, price and
+   * position, and the two are not interchangeable.
    *
    * Bumping the version invalidates every older entry on sight, so a stale
    * cache can never outlive the bug that produced it.
    */
-  var CACHE_VERSION = 5;
+  var CACHE_VERSION = 6;
   var MAX_ENTRIES = 40;
 
   /* A test or the service worker can swap the backing store. */

@@ -516,6 +516,144 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* 2b. Konva scene graph (BookMyShow's own seat records)               */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * Turn the main-world Konva snapshot into rows.
+   *
+   * Everything here is data the page itself holds: the row, the printed number,
+   * the price and the status. Nothing is inferred from a drawing except the
+   * geometry, which is the seat's unzoomed position on the stage, so a zoom, a
+   * pan or a mobile re-layout cannot change what the room is.
+   *
+   * The rows are returned top to bottom as drawn, which is back to front when
+   * the screen sits below the seats; `buildPayload` reverses them, so row 0 is
+   * always the row nearest the screen.
+   */
+  function konvaRows(snapshot) {
+    var seats = (snapshot && snapshot.seats) || [];
+    if (!seats.length) return null;
+
+    var byRow = new Map();
+    seats.forEach(function (seat) {
+      var label = String(seat.rowLabel || "").trim();
+      if (!label) return;
+      if (!byRow.has(label)) byRow.set(label, []);
+      byRow.get(label).push(seat);
+    });
+    if (!byRow.size) return null;
+
+    /* The pitch comes from the seats themselves: the median gap between
+       neighbours in a row is one column, whatever the zoom was. A gap of three
+       pitches is an aisle, and it survives as three missing columns. */
+    var gaps = [];
+    byRow.forEach(function (list) {
+      var xs = list
+        .map(function (s) {
+          return s.x;
+        })
+        .sort(function (a, b) {
+          return a - b;
+        });
+      for (var i = 1; i < xs.length; i++) {
+        var d = xs[i] - xs[i - 1];
+        if (d > 2) gaps.push(d);
+      }
+    });
+    var pitch = median(gaps) || 28;
+
+    var origin = Infinity;
+    seats.forEach(function (s) {
+      if (s.x < origin) origin = s.x;
+    });
+    if (!isFinite(origin)) origin = 0;
+
+    var rows = [];
+    byRow.forEach(function (list, label) {
+      var ys = list.map(function (s) {
+        return s.y;
+      });
+      var y = median(ys);
+      var heights = list.map(function (s) {
+        return s.height || 22;
+      });
+      var widths = list.map(function (s) {
+        return s.width || 22;
+      });
+      var prices = list
+        .map(function (s) {
+          return Number(s.price) || 0;
+        })
+        .filter(function (p) {
+          return p > 0;
+        });
+      rows.push({
+        label: label,
+        y: y,
+        w: median(widths) || 22,
+        h: median(heights) || 22,
+        price: prices.length ? median(prices) : 0,
+        seats: list
+          .slice()
+          .sort(function (a, b) {
+            return a.x - b.x;
+          })
+          .map(function (s) {
+            return {
+              number: s.label,
+              label: s.label,
+              seatId: s.seatId,
+              accessible: !!s.accessible,
+              x: s.x,
+              y: s.y,
+              w: s.width || 22,
+              h: s.height || 22,
+              fill: s.fill,
+              stroke: s.stroke,
+              textFill: null,
+              status: s.status,
+              price: Number(s.price) || 0,
+              colIndex: Math.max(0, Math.round((s.x - origin) / pitch)),
+              source: "konva",
+            };
+          }),
+      });
+    });
+    rows.sort(function (a, b) {
+      return a.y - b.y;
+    });
+
+    return { rows: rows, pitch: pitch, origin: origin };
+  }
+
+  /**
+   * The screen side, from the stage.
+   *
+   * BookMyShow prints the caption below the room and its seats are row 0 at the
+   * bottom. The caption's own y decides it rather than a constant, so a build
+   * that flips the map does not silently invert the whole hall.
+   */
+  function konvaScreenSide(snapshot, rows) {
+    var screen = snapshot && snapshot.screen;
+    if (!screen || !rows.length) return "bottom";
+    var top = rows[0].y;
+    var bottom = rows[rows.length - 1].y;
+    if (screen.y < top) return "top";
+    if (screen.y > bottom) return "bottom";
+    return "bottom";
+  }
+
+  /** Tier headers drawn on the stage, in the same unzoomed coordinates. */
+  function konvaTiers(snapshot) {
+    return tierSources(
+      ((snapshot && snapshot.tiers) || []).map(function (t) {
+        return { text: t.text, y: t.y };
+      })
+    );
+  }
+
+  /* ------------------------------------------------------------------ */
   /* 3. DOM path                                                         */
   /* ------------------------------------------------------------------ */
 
@@ -798,7 +936,18 @@
     return { name: name || "Standard", price: price };
   }
 
+  /**
+   * Tier headers, one entry per printed caption.
+   *
+   * A stage can draw the same caption on top of itself: a re-render without a
+   * clear leaves two identical `Text` nodes in the same place, and a sticky
+   * header repeats one at the same spot. Those are one caption, so an entry
+   * that repeats another at the same height is dropped. A band that genuinely
+   * prints the same header twice keeps both, because they are at different
+   * heights and the row between them belongs to the second.
+   */
   function tierSources(tierTexts) {
+    var seen = Object.create(null);
     return (tierTexts || [])
       .map(function (t) {
         var parsed = parseTierText(t.text || t);
@@ -809,6 +958,12 @@
       })
       .sort(function (a, b) {
         return a.y - b.y;
+      })
+      .filter(function (t) {
+        var key = t.name + "|" + t.price + "|" + Math.round(t.y);
+        if (seen[key]) return false;
+        seen[key] = true;
+        return true;
       });
   }
 
@@ -845,8 +1000,34 @@
    * are sorted first. A row above every header keeps the topmost one, which is
    * what BookMyShow means by printing the first band above the first row.
    */
-  function tierForRow(row, tiers) {
+  function tierForRow(row, tiers, rowPrice) {
     if (!tiers || !tiers.length) return { name: "Standard", price: 0 };
+    /* The row's own price, read from the seats the page drew, is exact, so it
+       decides which band the row belongs to. The header printed closest *above*
+       the row chooses among bands with that price; if no header carries it, the
+       price still applies, under the nearest band's name. A header can be
+       scrolled off or reused between two bands, while `curPrice` is what the
+       user is charged. */
+    if (rowPrice > 0) {
+      var band = null;
+      var sortedByY = tiers.slice().sort(function (a, b) {
+        return a.y - b.y;
+      });
+      for (var n = 0; n < sortedByY.length; n++) {
+        if (sortedByY[n].y <= row.y + 4) band = sortedByY[n];
+      }
+      var samePrice = tiers.filter(function (t) {
+        return t.price === rowPrice;
+      });
+      if (samePrice.length) {
+        if (band && band.price === rowPrice) return band;
+        for (var p = 0; p < sortedByY.length; p++) {
+          if (sortedByY[p].price === rowPrice && sortedByY[p].y <= row.y + 4) band = sortedByY[p];
+        }
+        return band && band.price === rowPrice ? band : samePrice[samePrice.length - 1];
+      }
+      return { name: band ? band.name : "Standard", price: rowPrice };
+    }
     var sorted = tiers.slice().sort(function (a, b) {
       return a.y - b.y;
     });
@@ -1050,7 +1231,11 @@
     var clickables = {};
 
     ordered.forEach(function (r, idx) {
-      var tier = tierForRow(r, tiers);
+      var tier = tierForRow(r, tiers, r.price);
+      /* The page's own price wins over the header's band. The header is a
+         label that can be stale or shared between two rows, while `curPrice`
+         is the number the user is actually charged for that seat. */
+      if (r.price > 0) tier = { name: tier.name, price: r.price };
       var seatsOut = [];
 
       /* A seat's label is the string the page printed, never a regenerated
@@ -1079,8 +1264,12 @@
         } else {
           usedIds[id] = 1;
         }
-        var key = domKeyFor(s, r.label, label);
-        if (s.source === "canvas") {
+        var key = s.source === "konva" && s.seatId ? String(s.seatId) : domKeyFor(s, r.label, label);
+        if (s.source === "konva") {
+          // The page's own seat id is the only exact way back to the seat, so
+          // it travels with the layout instead of a coordinate.
+          clickables[id] = { kind: "konva", seatId: String(s.seatId || key) };
+        } else if (s.source === "canvas") {
           // Remember where on the page this seat lives, so a click in 3D can be
           // dispatched at the right point on the canvas.
           clickables[id] = { kind: "canvas", x: s.pageX, y: s.pageY };
@@ -1148,7 +1337,7 @@
       payload: {
         movieTitle: info.movieTitle,
         theatreInfo: info.theatreInfo,
-        screenPosition: "bottom",
+        screenPosition: options.screenPosition || "bottom",
         screenName: info.screenName || info.movieTitle,
         sourceUrl: location.href,
         theatreName: info.theatreName,
@@ -1226,6 +1415,7 @@
 
     var domSeats = collectDomSeats();
     var primary = choosePrimaryCanvas(captured);
+    var konva = (captured && captured.konva) || null;
     logCapture("scan", captured, primary);
     /* The rail is only read when the parse will actually use the DOM, or as a
        last-resort label source for a capture that drew no labels of its own. */
@@ -1237,13 +1427,35 @@
     var labels = [];
     var diagnostics = {
       domSeats: domSeats.length,
+      konvaSeats: (konva && konva.seats && konva.seats.length) || 0,
       rawBoxes: 0,
       canvasSeats: 0,
       duplicates: 0,
       orphanNumbers: 0,
     };
 
-    if (domSeats.length >= 10) {
+    /* Konva first: the page's own seat records are exact, and they survive a
+       zoom, a pan, a showtime switch and a mobile re-layout, none of which a
+       draw-call capture is guaranteed to see. The canvas and the DOM are the
+       fallbacks for a build without the stage. */
+    var konvaRoom = konva ? konvaRows(konva) : null;
+    if (konvaRoom && konvaRoom.rows.length) {
+      source = "konva";
+      seats = [];
+      konvaRoom.rows.forEach(function (r) {
+        r.seats.forEach(function (s) {
+          seats.push(s);
+        });
+      });
+      labels = konvaRoom.rows.map(function (r) {
+        return { label: r.label, y: r.y, x: 0, viewport: false };
+      });
+      tiers = konvaTiers(konva);
+      diagnostics.pitch = konvaRoom.pitch;
+      diagnostics.konvaStage = konva.stage || null;
+      diagnostics.screenSide = konvaScreenSide(konva, konvaRoom.rows);
+      rows = konvaRoom.rows;
+    } else if (domSeats.length >= 10) {
       source = "dom";
       seats = domSeats;
       railLabels = readRailLabels();
@@ -1330,9 +1542,15 @@
       return { payload: null, summary: null, reason: "no seats found", diagnostics: diagnostics };
     }
 
-    var rows = groupRows(seats, labels);
+    /* Konva rows arrive already grouped by the page's own row number and
+       already placed by column, so they are not regrouped. A single-seat row is
+       real on the stage (a cutout beside an aisle) and is kept, where a canvas
+       reconstruction still has to guard against a phantom. */
+    if (source !== "konva") {
+      rows = groupRows(seats, labels);
+    }
     rows = rows.filter(function (r) {
-      return r.seats.length >= 2;
+      return r.seats.length >= (source === "konva" ? 1 : 2);
     });
     if (!rows.length) {
       diagnostics.reason = "no rows found";
@@ -1344,10 +1562,15 @@
       return { payload: null, summary: null, reason: "no rows found", diagnostics: diagnostics };
     }
 
-    var pitch = assignColumns(rows);
+    var pitch = source === "konva" ? diagnostics.pitch : assignColumns(rows);
     diagnostics.pitch = pitch;
 
-    var bundle = buildPayload(rows, { meta: info, tiers: tiers, source: source });
+    var bundle = buildPayload(rows, {
+      meta: info,
+      tiers: tiers,
+      source: source,
+      screenPosition: source === "konva" ? diagnostics.screenSide : "bottom",
+    });
     if (!bundle) {
       diagnostics.reason = "payload empty";
       try {
@@ -1380,6 +1603,38 @@
 
     /* Live debugging needs to be transparent: one line, on every parse, saying
        what was captured, what became a seat, and what every row is called. */
+    /* Konva gets its own line because it is a different kind of evidence: the
+       page's own records, with an exact count per status and per tier. */
+    if (source === "konva") {
+      var byStatus = { available: 0, booked: 0, selected: 0 };
+      bundle.payload.rows.forEach(function (r) {
+        r.seats.forEach(function (seat) {
+          if (byStatus[seat.status] !== undefined) byStatus[seat.status] += 1;
+        });
+      });
+      try {
+        console.info(
+          "[CineView 3D BMS]",
+          "source=konva",
+          "seats=" + bundle.summary.seats,
+          "rows=" + bundle.summary.rows,
+          "avail=" + byStatus.available,
+          "booked=" + byStatus.booked,
+          "selected=" + byStatus.selected,
+          "screen=" + (diagnostics.screenSide || "bottom"),
+          "stages=" + ((diagnostics.konvaStage && diagnostics.konvaStage.stages) || 0),
+          "tiers=" +
+            diagnostics.tiers
+              .map(function (t) {
+                return t.replace(/\s+/g, " ");
+              })
+              .join(" | ")
+        );
+      } catch (e) {
+        /* a missing console is not a parse failure */
+      }
+    }
+
     try {
       console.info(
         "[CineView 3D BMS]",
@@ -1414,6 +1669,7 @@
     groupRows: groupRows,
     assignColumns: assignColumns,
     logCapture: logCapture,
+    konvaRows: konvaRows,
     _internals: {
       collectDomSeats: collectDomSeats,
       readRailLabels: readRailLabels,
