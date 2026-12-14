@@ -363,11 +363,20 @@ if (res) {
     /^17 Dec, 11:10 AM at Capital Cinemas Trendset Mall, Vijayawada$/.test(res.payload.theatreInfo),
     res.payload.theatreInfo);
 
-  const key = cache.keyFor(res.payload.theatreName, res.payload.screenKey);
-  check("cache key is theatre::screen, normalised",
-    key === "capital cinemas trendset mall vijayawada::sc 3", key);
+  /* The key is site:venue:screen. District has no venue code in its URL, so the
+     normalised name carries the venue, and the site keeps it apart from the
+     same name on BookMyShow. */
+  const keyFields = {
+    site: "district",
+    theatreName: res.payload.theatreName,
+    screenName: res.payload.screenKey,
+    sourceUrl: res.payload.sourceUrl,
+  };
+  const key = cache.keyFor(keyFields);
+  check("cache key is site:theatre:screen, normalised",
+    key === "district:capital cinemas trendset mall vijayawada:sc 3", key);
   check("the key is stable across case and punctuation",
-    cache.keyFor("CAPITAL CINEMAS TRENDSET MALL, VIJAYAWADA", "sc 3") === key);
+    cache.keyFor({ ...keyFields, theatreName: "CAPITAL CINEMAS TRENDSET MALL, VIJAYAWADA", screenName: "sc 3" }) === key);
 
   /* The key has to survive a round trip through the cache module. */
   const saved = cache.structureFrom(res.payload);

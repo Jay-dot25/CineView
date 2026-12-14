@@ -98,13 +98,12 @@ export default function SeatMatrix({
   }, [layout.seats]);
 
   const cols = Math.max(1, usedCols.max - usedCols.min + 1);
-  /* Cell sizing has to hold two digits at the panel's font size.
-     At 18px wide with 8px mono type, "25" is about 9.6px of glyphs in a 16px
-     content box, and any rounding or a device pixel ratio above 1 takes the
-     leading digit with it. The cell is wider, the gutter padding is gone, and
-     the type is set below the computed width so the digits always fit. */
-  const cell = compact ? 21 : 28;
-  const height = compact ? 19 : 24;
+  /* The two-digit clip: with `overflow-hidden` on a 21px tile the tens digit of
+     "20" was cut off and the cell read as "0". The floor is now 26px wide and
+     nothing truncates: the digits are `tabular-nums` at 10px with a hair of
+     side padding, so "10" through "25" always render whole. */
+  const cell = compact ? 26 : 28;
+  const height = compact ? 24 : 26;
   const gap = 2;
   // Wide enough for "AA", plus a gutter so a label is never clipped by the
   // panel edge when the matrix is scrolled to its left edge.
@@ -191,27 +190,27 @@ export default function SeatMatrix({
                       onMouseLeave={() => onHover?.(null)}
                       onFocus={() => onHover?.(seat.id)}
                       aria-pressed={selected}
-                      aria-label={`Row ${seat.row} seat ${seat.number}, ${seat.tierLabel}, ${seat.status}`}
-                      title={`Row ${seat.row} · Seat ${seat.number} · ${seat.tierLabel} ₹${seat.price}${
+                      aria-label={`Row ${seat.row} seat ${seat.label || seat.number}, ${seat.tierLabel}, ${seat.status}`}
+                      title={`Row ${seat.row} · Seat ${seat.label || seat.number} · ${seat.tierLabel} ₹${seat.price}${
                         seat.status === "booked"
                           ? " · Occupied"
                           : seat.status === "locked"
                           ? " · On hold"
                           : ""
                       }`}
-                      className={`flex items-center justify-center overflow-hidden rounded-sm border px-0 font-mono font-medium leading-none tabular-nums transition-colors duration-100 ${
+                      className={`flex min-w-[26px] shrink-0 items-center justify-center whitespace-nowrap rounded-sm border px-0.5 font-mono font-medium leading-none tabular-nums transition-colors duration-100 ${
                         palette[state]
                       }`}
                       style={{
                         width: cell,
                         height,
-                        // Bind the type to the cell: 8px on a 21px tile leaves
-                        // room for two digits plus their side bearings.
-                        fontSize: compact ? 9 : 10,
+                        fontSize: 10,
                         letterSpacing: "-0.02em",
                       }}
                     >
-                      {seat.status === "booked" ? "×" : seat.number}
+                      {/* The printed label, so a right-to-left hall shows its
+                          own numbering and a wheelchair space shows `W1`. */}
+                      {seat.status === "booked" ? "×" : seat.label || seat.number}
                     </button>
                   );
                 })}

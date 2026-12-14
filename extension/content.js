@@ -459,14 +459,25 @@
       return;
     }
 
-    // The key is theatre + screen, and both come from the header, never from
-    // the hostname: `district.in` as a theatre name would collide every venue
-    // into one entry.
-    var theatre = payload.theatreName || "";
-    var screen = payload.screenKey || payload.screenLabel || payload.screenName || "";
+    /* The key is site + venue + screen. On BookMyShow the venue is the code in
+       the URL (`CCTL`, `CPVJ`), because two venues in one city print the same
+       screen name and keying on the name alone served Cinepolis a saved Capital
+       Cinemas room. A room whose key cannot be built is parsed fresh and not
+       saved: a shared entry is worse than no entry. */
+    var site = (payload && payload.site) || currentSite();
+    var keyFields = {
+      site: site,
+      theatreName: payload.theatreName || "",
+      screenName: payload.screenKey || payload.screenLabel || payload.screenName || "",
+      sourceUrl: payload.sourceUrl || location.href,
+    };
 
-    cache.load(theatre, screen, live.fingerprint, function (hit) {
-      if (hit && hit.hit && !rescan) {
+    cache.load(keyFields, live.fingerprint, function (hit) {
+      /* A hit also has to describe the room we just measured. Rows and seats
+         are the two numbers that cannot disagree, so a cached entry with a
+         different shape is stale and is replaced, never merged. */
+      var usable = hit && hit.hit && !rescan && cache.matchesLive(hit.structure, live);
+      if (usable) {
         var merged = cache.merge(hit.structure, live);
         if (merged) {
           sendLayout({
@@ -476,16 +487,17 @@
             layoutSource: "cached",
             savedAt: hit.record.savedAt,
             seatActions: live.seatActions || null,
-            site: (payload && payload.site) || currentSite(),
+            site: site,
           });
           return;
         }
       }
-      // Miss or forced re-scan: persist the structure we just measured.
+      // Miss, stale shape or forced re-scan: persist what we just measured.
       cache.save({
-        theatreName: theatre,
-        screenName: screen,
-        site: (payload && payload.site) || currentSite(),
+        theatreName: keyFields.theatreName,
+        screenName: keyFields.screenName,
+        site: site,
+        sourceUrl: keyFields.sourceUrl,
         showTime: (payload && payload.showTime) || "",
         payload: payload,
         fingerprint: live.fingerprint,

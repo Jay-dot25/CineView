@@ -239,15 +239,19 @@ export function buildGridLayout(
       }
     }
 
-    // Printed seat numbers can repeat within a row when a hall numbers its
-    // blocks independently; ids must still be unique per screen.
-    const numberCounts = new Map<number, number>();
+    // Printed seat labels can repeat within a row when a hall numbers its
+    // blocks independently; ids must still be unique per screen. The label,
+    // never the column, is what the id is built from: Cinepolis prints 20 on
+    // the leftmost seat of a row and 1 on the rightmost.
+    const labelCounts = new Map<string, number>();
     entry.cells.forEach((cell) => {
-      if (cell) numberCounts.set(cell.number, (numberCounts.get(cell.number) ?? 0) + 1);
+      if (!cell) return;
+      const label = cell.label ?? String(cell.number);
+      labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
     });
-    const duplicateNumbers = new Set<number>();
-    numberCounts.forEach((n, num) => {
-      if (n > 1) duplicateNumbers.add(num);
+    const duplicateLabels = new Set<string>();
+    labelCounts.forEach((n, label) => {
+      if (n > 1) duplicateLabels.add(label);
     });
 
     entry.cells.forEach((cell, c) => {
@@ -257,13 +261,13 @@ export function buildGridLayout(
       const status: SeatStatus = showtimeId
         ? occupancyFor(showtimeId, entry.label, c, occupancy, centreCol, totalSeatRows)
         : "available";
-      const idSuffix = duplicateNumbers.has(cell.number)
-        ? `${cell.number}c${c + 1}`
-        : `${cell.number}`;
+      const label = cell.label ?? String(cell.number);
+      const idSuffix = duplicateLabels.has(label) ? `${label}c${c + 1}` : label;
       seats.push({
         id: `${entry.label}-${idSuffix}`,
         row: entry.label,
         number: cell.number,
+        label,
         category,
         tier: cell.tier,
         tierLabel: tier?.label ?? cell.tier,

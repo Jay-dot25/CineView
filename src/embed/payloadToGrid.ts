@@ -7,7 +7,7 @@ import type {
   GridTier,
   SeatCategory,
 } from "@/types";
-import type { EmbedLayoutPayload, EmbedRow } from "./bridge";
+import type { EmbedLayoutPayload, EmbedRow, ScrapedSeatStatus } from "./bridge";
 
 /**
  * ---------------------------------------------------------------------------
@@ -106,8 +106,22 @@ function slug(s: string) {
     .replace(/^-|-$/g, "");
 }
 
-/** Seat number from the payload label, falling back to the column. */
+/**
+ * Seat number from the payload label.
+ *
+ * A hall that numbers right to left prints `20` on its leftmost seat, so the
+ * label is the authority and the column is only a last resort. Returning the
+ * column when a label exists is how a right-to-left hall came out mirrored:
+ * seat 20 displayed as seat 1. `label` carries the exact string either way, so
+ * a wheelchair space (`W1`) keeps both its name and its place.
+ */
 function seatNumber(row: EmbedRow, colIndex: number, seatLabel: string) {
+  const n = Number.parseInt(seatLabel, 10);
+  return Number.isFinite(n) ? n : colIndex + 1;
+}
+
+/** Widen a label into the numeric field without inventing a number. */
+function printedNumber(colIndex: number, seatLabel: string): number {
   const n = Number.parseInt(seatLabel, 10);
   return Number.isFinite(n) ? n : colIndex + 1;
 }
@@ -116,7 +130,7 @@ export interface ConvertedLayout {
   grid: AuditoriumGrid;
   /** Per-seat payload details the grid cannot carry (domKey, printed label). */
   extras: Map<string, { domKey: string; label: string }>;
-  /** Seats the payload reported as booked/selected, keyed by seat id. */
+  /** Seats the payload reported as booked or selected, keyed by seat id. */
   statuses: Map<string, SeatStatus>;
 }
 
@@ -145,22 +159,24 @@ export function payloadToGrid(payload: EmbedLayoutPayload): ConvertedLayout {
 
     for (const seat of row.seats) {
       const col = Math.max(0, Math.min(width - 1, seat.colIndex));
+      // `seat.id` is built from the printed label by the parser, so it is the
+      // only id that can be trusted for a hall that numbers right to left.
+      const label = seat.label || String(seatNumber(row, seat.colIndex, seat.label));
       cells[col] = {
         kind: "seat",
-        number: seatNumber(row, seat.colIndex, seat.label),
+        number: printedNumber(seat.colIndex, label),
+        label,
         tier: tier?.id ?? "tier-standard",
       };
-      // The grid derives ids from the row label + printed number, so bind on
-      // that rather than trusting `seat.id` to agree with `seat.label`.
-      const gridId = `${row.rowLabel}-${seatNumber(row, seat.colIndex, seat.label)}`;
+      const gridId = seat.id || `${row.rowLabel}-${label}`;
       for (const key of new Set([gridId, seat.id])) {
         if (!key) continue;
         extras.set(key, { domKey: seat.domKey, label: seat.label });
-        // Normalise: a scraped map has no concept of our transient "locked".
-        statuses.set(
-          key,
-          seat.status === "booked" ? "booked" : seat.status
-        );
+        /* Normalise: a scraped map has no concept of our transient "locked".
+           `selected` is the page's own intent, not inventory, so it becomes an
+           available seat that the store then selects. Leaving the raw value
+           here would hand a value the grid does not know to the renderer. */
+        statuses.set(key, initialStatus(seat.status));
       }
     }
 
@@ -226,11 +242,12 @@ export function payloadToGrid(payload: EmbedLayoutPayload): ConvertedLayout {
 /**
  * The scrape reports only `available | booked | selected`, while the engine's
  * `SeatStatus` additionally has `locked` (a transient server hold). A seat the
- * user already picked on the page is *selected*, which the UI treats as ours , 
- * we surface it as available and pre-select it in our own store.
+ * user already picked on the page is *selected*, which the UI treats as ours:
+ * it surfaces as available and is pre-selected in the store, so it renders as
+ * a selected seat with a price rather than as an occupied one.
  */
 export function initialStatus(
-  s: "available" | "booked" | "selected"
+  s: ScrapedSeatStatus
 ): "available" | "booked" {
   return s === "booked" ? "booked" : "available";
 }

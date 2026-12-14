@@ -46,6 +46,15 @@ export interface EmbedTier {
   rowLabels: string[];
 }
 
+/**
+ * Statuses the host page can report.
+ *
+ * `selected` is the page's own "the user has picked this one". It is not a
+ * `SeatStatus` (that is server inventory), it is intent, and the viewer turns
+ * it into a real selection on load rather than treating it as unavailable.
+ */
+export type ScrapedSeatStatus = "available" | "booked" | "selected";
+
 export interface EmbedSeat {
   /** e.g. `"F-10"`. */
   id: string;
@@ -53,7 +62,7 @@ export interface EmbedSeat {
   label: string;
   /** 0-based grid column, preserves exact gaps and aisles. */
   colIndex: number;
-  status: SeatStatus;
+  status: ScrapedSeatStatus;
   /** Opaque key used to find the real DOM node on the host page. */
   domKey: string;
 }

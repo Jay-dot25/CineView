@@ -38,11 +38,23 @@ export function screeningFromPayload(payload: EmbedLayoutPayload): Screening {
   const domKeys = new Map<string, string>();
   for (const [seatId, extra] of extras) domKeys.set(seatId, extra.domKey);
 
+  /* The seats the user already picked on the page, in the order they appear on
+     the map. `statuses` says a seat is `selected`; this says which ones, and
+     the store turns them into a real selection with a real subtotal. */
+  const preselected: string[] = [];
+  for (const row of [...payload.rows].sort((a, b) => a.rowIndex - b.rowIndex)) {
+    for (const seat of row.seats) {
+      if (seat.status !== "selected") continue;
+      if (!preselected.includes(seat.id)) preselected.push(seat.id);
+    }
+  }
+
   return screeningFromGrid(grid, {
     showtime,
     occupancy: 0,
     statuses,
     domKeys,
+    preselected,
     embed: {
       movieTitle: payload.movieTitle,
       theatreInfo: payload.theatreInfo,

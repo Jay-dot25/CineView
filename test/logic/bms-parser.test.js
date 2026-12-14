@@ -1066,5 +1066,258 @@ console.log("\nzero seats: a structured answer, never a throw");
   })());
 }
 
+/* ------------------------------------------------------------------ */
+/* Cinepolis: PVP Square Mall (CPVJ)                                   */
+/* ------------------------------------------------------------------ */
+
+console.log("\nCinepolis PVP Square Mall: right-to-left numbering");
+{
+  /* A different venue on the same site, with the numbering the hall actually
+     prints: the leftmost seat of a row is the highest number. Rows M down to H
+     number 13 to 1 across four blocks, L to H count 17 to 1, and G to E count
+     20 down to 4, then an aisle, then 3 to 1. Getting this wrong shows a user
+     seat 1 where the hall sells seat 20, and no amount of 3D detail makes up
+     for it. */
+  const CPVJ_URL = "https://in.bookmyshow.com/movies/vijayawada/seat-layout/ET00543712/CPVJ/10953/20261218";
+
+  /** Rows, top to bottom as printed. `counts` are blocks, `start` the leftmost number. */
+  const CPVJ_ROWS = [
+    { label: "M", blocks: [3, 3, 4, 3], top: 13 },
+    { label: "L", blocks: [4, 4, 5, 4], top: 17 },
+    { label: "K", blocks: [4, 4, 5, 4], top: 17 },
+    { label: "J", blocks: [4, 4, 5, 4], top: 17 },
+    { label: "I", blocks: [4, 4, 5, 4], top: 17 },
+    { label: "H", blocks: [4, 4, 5, 4], top: 17 },
+    { aisle: true },
+    { label: "G", blocks: [9, 8, 3], top: 20 },
+    { label: "F", blocks: [9, 8, 3], top: 20 },
+    { label: "E", blocks: [9, 8, 3], top: 20 },
+  ];
+  const CPVJ_TIERS = [
+    { at: 0, text: "\u20b9345 VIP" },
+    { at: 1, text: "\u20b9227 PREMIUM" },
+    { at: 7, text: "\u20b9227 EXECUTIVE" },
+  ];
+  /* Two seats the user picked on the page before opening 3D, in BMS's own
+     solid green with white numbers. */
+  const PICKED = [
+    { row: "L", number: 12 },
+    { row: "M", number: 7 },
+  ];
+  const GREEN = "rgb(30,168,60)";
+
+  const html7 = `<!doctype html><html><body>
+    <h1>Vishwambhara (Telugu)</h1>
+    <div class="venue">Cinepolis: PVP Square Mall, Vijayawada | Fri, 18 December, 2026 | 07:20 PM</div>
+    <div class="showtimes"><button class="time active" type="button"><span>07:20 PM</span><span>SC 3 4K</span></button></div>
+    <div class="seat-map-wrap"><canvas id="map" width="1000" height="800"></canvas></div>
+  </body></html>`;
+
+  const dom7 = new JSDOM(html7, {
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+    url: CPVJ_URL,
+  });
+  const w7 = dom7.window;
+  const Ctx7 = installCanvas(w7);
+  w7.getComputedStyle = () => ({
+    backgroundColor: "rgb(250,250,250)",
+    color: "rgb(40,40,40)",
+    overflowY: "visible",
+    overflowX: "visible",
+    borderTopColor: "rgba(0,0,0,0)",
+    opacity: "1",
+    pointerEvents: "auto",
+  });
+  w7.eval(read("metadata.js"));
+  w7.eval(read("layoutCache.js"));
+  w7.eval(read("bmsCanvasHook.js"));
+
+  const surface7 = makeCanvas(w7, Ctx7, { width: 1000, height: 800, cssWidth: 1000, cssHeight: 800, top: 80, left: 20 });
+  const ctx7 = surface7.ctx;
+
+  const boxes7 = [];
+  function paintCpvj() {
+    ctx7.clearRect(0, 0, 1000, 800);
+    ctx7.fillStyle = "rgb(250,250,250)";
+    ctx7.fillRect(0, 0, 1000, 800);
+    let y = 30;
+    CPVJ_ROWS.forEach((spec, rowIndex) => {
+      const tier = CPVJ_TIERS.filter((t) => t.at === rowIndex)[0];
+      if (tier) {
+        ctx7.fillStyle = "rgb(40,40,40)";
+        ctx7.beginPath();
+        ctx7.fillText(tier.text, 8, y + 10);
+        y += TIER_H;
+      }
+      if (spec.aisle) {
+        y += ROW_LABEL_H;
+        return;
+      }
+      ctx7.fillStyle = "rgb(90,90,90)";
+      ctx7.beginPath();
+      ctx7.fillText(spec.label, 8, y + SEAT * 0.7);
+
+      let col = 0;
+      // Blocks continue the countdown: 20..12, then 11..4, then 3..1.
+      let next = spec.top;
+      spec.blocks.forEach((count, bi) => {
+        for (let k = 0; k < count; k++) {
+          const number = next - k;
+          const x = GUTTER + col * PITCH;
+          const picked = PICKED.some((p) => p.row === spec.label && p.number === number);
+          ctx7.fillStyle = picked ? GREEN : "rgb(255,255,255)";
+          ctx7.strokeStyle = picked ? GREEN : "rgb(30,150,90)";
+          ctx7.lineWidth = 1;
+          ctx7.beginPath();
+          ctx7.roundRect(x, y, SEAT, SEAT, 3);
+          ctx7.fill();
+          ctx7.stroke();
+          ctx7.fillStyle = picked ? "rgb(255,255,255)" : "rgb(60,60,60)";
+          ctx7.beginPath();
+          ctx7.fillText(String(number), x + 6, y + SEAT * 0.7);
+          boxes7.push({ row: spec.label, number, x, y });
+          col += 1;
+        }
+        next -= count;
+        if (bi < spec.blocks.length - 1) col += 2; // a two seat aisle
+      });
+      y += ROW_LABEL_H + 4;
+    });
+    ctx7.fillStyle = "rgb(80,80,80)";
+    ctx7.beginPath();
+    ctx7.fillText("All eyes this way please", 420, y + 30);
+  }
+
+  paintCpvj();
+  w7.eval(read("bmsParser.js"));
+  const captured7 = w7.__CineViewBmsHook.capture();
+  const res7 = w7.__CineViewBmsParser.parse({ captured: captured7 });
+
+  check("CPVJ returns a payload", !!(res7 && res7.payload), res7 && res7.reason);
+  if (res7 && res7.payload) {
+    const rows7 = res7.payload.rows;
+    const byRow = new Map(rows7.map((r) => [r.rowLabel, r]));
+    check("nine rows, front row first",
+      JSON.stringify(rows7.map((r) => r.rowLabel)) === JSON.stringify(["E", "F", "G", "H", "I", "J", "K", "L", "M"]),
+      rows7.map((r) => r.rowLabel));
+    check("M holds 13 seats", byRow.get("M").seats.length === 13,
+      byRow.get("M") && byRow.get("M").seats.length);
+    check("G holds 20 seats", byRow.get("G").seats.length === 20,
+      byRow.get("G") && byRow.get("G").seats.length);
+
+    const labelsOf = (label) => byRow.get(label).seats.map((s) => s.label);
+    check("M is printed 13 down to 1, left to right",
+      JSON.stringify(labelsOf("M")) ===
+        JSON.stringify(["13", "12", "11", "10", "9", "8", "7", "6", "5", "4", "3", "2", "1"]),
+      labelsOf("M"));
+    check("G is printed 20 on the left and 1 on the right",
+      labelsOf("G")[0] === "20" && labelsOf("G")[19] === "1", [labelsOf("G")[0], labelsOf("G")[19]]);
+    check("G's aisle splits 20..4 from 3..1",
+      JSON.stringify(labelsOf("G")) ===
+        JSON.stringify(["20", "19", "18", "17", "16", "15", "14", "13", "12", "11", "10", "9", "8", "7", "6", "5", "4", "3", "2", "1"]),
+      labelsOf("G"));
+    check("no label was regenerated from the column",
+      labelsOf("G")[0] !== "1" && labelsOf("M")[0] !== "1");
+    check("ids are built from the printed label",
+      byRow.get("G").seats[0].id === "G-20" && byRow.get("M").seats[0].id === "M-13",
+      [byRow.get("G").seats[0].id, byRow.get("M").seats[0].id]);
+    check("every id in a row is unique",
+      rows7.every((r) => new Set(r.seats.map((s) => s.id)).size === r.seats.length));
+
+    console.log("\nCinepolis PVP Square Mall: pre-selected seats");
+    const pickedOn = (row, label) => {
+      const seat = byRow.get(row).seats.filter((s) => s.label === label)[0];
+      return seat && seat.status;
+    };
+    check("the seat the user picked on L is selected", pickedOn("L", "12") === "selected", pickedOn("L", "12"));
+    check("the seat the user picked on M is selected", pickedOn("M", "7") === "selected", pickedOn("M", "7"));
+    const selCount = rows7.reduce((n, r) => n + r.seats.filter((s) => s.status === "selected").length, 0);
+    check("exactly two seats arrive selected", selCount === 2, selCount);
+    check("a white box with a green hairline is still available",
+      pickedOn("L", "11") === "available", pickedOn("L", "11"));
+    check("the payload reports the second venue's code",
+      res7.payload.venueCode === "CPVJ", res7.payload.venueCode);
+    check("the parse knows the venue",
+      /Cinepolis/i.test(res7.payload.theatreName), res7.payload.theatreName);
+
+    console.log("\nCinepolis PVP Square Mall: tiers");
+    check("VIP is \u20b9345", res7.payload.tiers.some((t) => t.price === 345 && /VIP/.test(t.name)),
+      res7.payload.tiers);
+    check("PREMIUM and EXECUTIVE are \u20b9227",
+      res7.payload.tiers.filter((t) => t.price === 227).length === 2, res7.payload.tiers);
+    check("M takes the VIP tier", /VIP/.test(byRow.get("M").tierName), byRow.get("M").tierName);
+    check("E takes the EXECUTIVE tier", /EXECUTIVE/.test(byRow.get("E").tierName), byRow.get("E").tierName);
+
+    console.log("\nCPVJ and CCTL cannot share a cache entry");
+    const cache7 = w7.__CineViewCache;
+    check("the cache module is loaded", !!cache7);
+    if (cache7) {
+      const cpvjKey = cache7.keyFor({
+        site: "bookmyshow",
+        theatreName: res7.payload.theatreName,
+        screenName: res7.payload.screenName || res7.payload.screenLabel,
+        sourceUrl: CPVJ_URL,
+      });
+      const cctlKey = cache7.keyFor({
+        site: "bookmyshow",
+        theatreName: "Capital Cinemas: Trendset Mall, Vijayawada",
+        screenName: "SC 3 Christie 4K",
+        sourceUrl: "https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217",
+      });
+      check("CPVJ gets a key", !!cpvjKey, cpvjKey);
+      check("the key starts with the venue code", /^bms:CPVJ:/.test(String(cpvjKey)), cpvjKey);
+      check("CPVJ and CCTL never collide", cpvjKey !== cctlKey, [cpvjKey, cctlKey]);
+      check("the key carries the printed venue name too",
+        /cinepolis/.test(String(cpvjKey)), cpvjKey);
+    }
+  }
+
+  console.log("\nCinepolis PVP Square Mall: the 2-digit repaint survives");
+  {
+    /* The user picks a second seat after 3D is open: BMS repaints one box, no
+       clear. The room must survive and that one box must turn green. */
+    const later = Date.now() + 120;
+    const realNow = Date.now;
+    Date.now = () => later;
+    const target = boxes7.filter((b) => b.row === "G" && b.number === 20)[0];
+    ctx7.fillStyle = GREEN;
+    ctx7.strokeStyle = GREEN;
+    ctx7.beginPath();
+    ctx7.roundRect(target.x, target.y, SEAT, SEAT, 3);
+    ctx7.fill();
+    ctx7.stroke();
+    ctx7.fillStyle = "rgb(255,255,255)";
+    ctx7.beginPath();
+    ctx7.fillText("20", target.x + 6, target.y + SEAT * 0.7);
+    Date.now = realNow;
+
+    const after = w7.__CineViewBmsParser.parse({ captured: w7.__CineViewBmsHook.capture() });
+    const g20 = after.payload.rows
+      .filter((r) => r.rowLabel === "G")[0]
+      .seats.filter((s) => s.label === "20")[0];
+    check("the room survives a one seat repaint", after.summary.seats === res7.summary.seats,
+      after.summary.seats + " vs " + res7.summary.seats);
+    check("the repainted box is now selected", g20.status === "selected", g20.status);
+    check("the other picks are still selected",
+      after.payload.rows.reduce((n, r) => n + r.seats.filter((s) => s.status === "selected").length, 0) === 3,
+      after.payload.rows.reduce((n, r) => n + r.seats.filter((s) => s.status === "selected").length, 0));
+  }
+}
+
+console.log("\nthe venue code the cache keys on");
+{
+  const M = win.CineViewMeta;
+  check("the code is the fourth path segment",
+    M.venueCodeFrom("https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217") === "CCTL",
+    M.venueCodeFrom("https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217"));
+  check("a second venue gets its own code",
+    M.venueCodeFrom("https://in.bookmyshow.com/movies/vijayawada/seat-layout/ET00543712/CPVJ/10953/20261218") === "CPVJ");
+  check("a listing page has no code",
+    M.venueCodeFrom("https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400") === "");
+  check("a non seat-layout path has no code",
+    M.venueCodeFrom("https://in.bookmyshow.com/movies/avengers") === "");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

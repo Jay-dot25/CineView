@@ -92,10 +92,19 @@
     return Math.min(c[0], c[1], c[2]);
   }
 
-  /** Saturated green: the page's own "you have picked this one". */
+  /**
+   * Saturated green: the page's own "you have picked this one".
+   *
+   * BookMyShow paints a picked seat a solid medium green (`#1ea83c` through
+   * `#2dc44d`) and prints the number in white on top of it. An on-sale seat is
+   * the opposite way round: a white fill with a green hairline. Testing the
+   * fill for green at a margin of twenty channels keeps the two apart even on a
+   * display whose colour profile has been shifted, and the luminance ceiling
+   * keeps a pale mint wash from reading as a picked seat.
+   */
   function isSelectedGreen(c) {
     if (!solid(c)) return false;
-    return c[1] > c[0] + 25 && c[1] > c[2] + 25 && lum(c) < 210;
+    return c[1] > c[0] + 20 && c[1] > c[2] + 20 && lum(c) < 225;
   }
 
   /** A green hairline, which is what an on-sale BMS seat is drawn with. */
@@ -423,8 +432,73 @@
       if (!merged) deduped.push(seat);
     }
 
+    /* BookMyShow draws its front-row wheelchair spaces as a seat box with no
+       number at all: the icon is a glyph, not a digit, so pairing by number
+       misses them and they vanish from the room. A box is only taken as an
+       accessible space when it is drawn in a seat's own hairline (green or
+       amber, never the grey of a sold box), carries no text of any kind, and
+       sits on the same line as a numbered seat, which keeps a stray decoration
+       from being turned into a chair. */
+    var accessible = [];
+    var numberedYs = deduped.map(function (s) {
+      return s.y;
+    });
+    var seatH = median(deduped.map(function (s) {
+      return s.h;
+    })) || 0;
+    var seatW = median(deduped.map(function (s) {
+      return s.w;
+    })) || 0;
+    for (var q = 0; q < pool.length; q++) {
+      var cand = pool[q];
+      var strokeRgb = rgb(cand.stroke);
+      if (!(isGreenStroke(strokeRgb) || isAmberStroke(strokeRgb))) continue;
+      var taken = false;
+      for (var u = 0; u < deduped.length; u++) {
+        if (Math.abs(centreX(cand) - deduped[u].x) <= seatW * 0.45 &&
+            Math.abs(centreY(cand) - deduped[u].y) <= seatW * 0.45) {
+          taken = true;
+          break;
+        }
+      }
+      if (taken) continue;
+      var labelled = false;
+      for (var v = 0; v < (canvas.texts || []).length; v++) {
+        var t = canvas.texts[v];
+        if (t.kind === "seat") continue;
+        if (inside({ x: t.x, y: t.y }, cand, 2)) {
+          labelled = true;
+          break;
+        }
+      }
+      if (labelled) continue;
+      var sameLine = false;
+      for (var w = 0; w < numberedYs.length; w++) {
+        if (Math.abs(centreY(cand) - numberedYs[w]) <= Math.max(4, seatH * 0.5)) {
+          sameLine = true;
+          break;
+        }
+      }
+      if (!sameLine) continue;
+      accessible.push({
+        text: null,
+        number: null,
+        accessible: true,
+        x: centreX(cand),
+        y: centreY(cand),
+        w: cand.w,
+        h: cand.h,
+        fill: cand.fill,
+        stroke: cand.stroke,
+        textFill: null,
+        status: "available",
+        source: "canvas",
+      });
+    }
+
     return {
-      seats: deduped,
+      seats: deduped.concat(accessible),
+      accessible: accessible.length,
       duplicates: duplicates,
       rawSeats: seats.length,
       orphanNumbers: orphanNumbers,
@@ -924,10 +998,16 @@
     var token = META.screenToken ? META.screenToken(pill) : screenName;
     var time = META.timeIn ? META.timeIn(pill) : "";
 
+    /* The venue code is the only identifier BookMyShow guarantees: the printed
+       venue name is scraped text, and two venues in a city share a name shape.
+       `CCTL` and `CPVJ` are different halls however alike the header looks. */
+    var venueCode = META.venueCodeFrom ? META.venueCodeFrom(location.href) : "";
+
     return {
       movieTitle: title || "Seat map",
       theatreInfo: subtitle || [time, theatre].filter(Boolean).join(" at "),
       theatreName: theatre || "",
+      venueCode: venueCode,
       screenName: screenName,
       screenKey: token || screenName,
       showTime: time,
@@ -942,7 +1022,7 @@
   function domKeyFor(seat, label, number) {
     if (seat.domKey) return seat.domKey;
     if (seat.el) {
-      var key = "bms-" + label + "-" + number;
+      var key = "bms-" + label + "-" + (number === null || number === undefined ? "x" : number);
       try {
         seat.el.setAttribute("data-cineview-seat", key);
       } catch (e) {
@@ -952,7 +1032,7 @@
     }
     // Canvas seats have no element: the key is the id, and the click goes back
     // through the canvas at this seat's stored centre.
-    return "bms-" + label + "-" + number;
+    return "bms-" + label + "-" + (number === null || number === undefined ? "x" : number);
   }
 
   /**
@@ -972,10 +1052,34 @@
     ordered.forEach(function (r, idx) {
       var tier = tierForRow(r, tiers);
       var seatsOut = [];
+
+      /* A seat's label is the string the page printed, never a regenerated
+         column number: Cinepolis numbers a row right to left (20, 19 ... 1),
+         so `colIndex + 1` would relabel every chair in the hall and a user
+         looking for seat 20 would be shown seat 1. Only a duplicate within one
+         row is disambiguated, and only in the id, never in the label. */
+      var usedIds = Object.create(null);
+      var accessibleAt = 0;
+
       r.seats.forEach(function (s) {
         var number = s.number;
-        var id = r.label + "-" + number;
-        var key = domKeyFor(s, r.label, number);
+        var label;
+        if (s.accessible) {
+          accessibleAt += 1;
+          // A wheelchair space prints no number, so it gets a readable one.
+          label = "W" + accessibleAt;
+        } else {
+          label = String(number === null || number === undefined ? "" : number).trim();
+        }
+        if (!label) return;
+        var id = r.label + "-" + label;
+        if (usedIds[id]) {
+          usedIds[id] += 1;
+          id = id + "#" + usedIds[id];
+        } else {
+          usedIds[id] = 1;
+        }
+        var key = domKeyFor(s, r.label, label);
         if (s.source === "canvas") {
           // Remember where on the page this seat lives, so a click in 3D can be
           // dispatched at the right point on the canvas.
@@ -985,9 +1089,9 @@
         }
         seatsOut.push({
           id: id,
-          label: String(number),
+          label: label,
           colIndex: s.colIndex === undefined ? 0 : s.colIndex,
-          status: s.status,
+          status: s.status || "available",
           domKey: key,
         });
       });
@@ -1011,6 +1115,22 @@
 
     if (!outRows.length) return null;
 
+    /* Accessible spaces are drawn in the row of seat 20 but labelled `W1`, so
+       sorting a row by label alone would put every wheelchair space at the far
+       left and break the right-to-left order the hall is printed in. The
+       drawing order is the printed order, so it is restored here. */
+    outRows.forEach(function (r) {
+      var at = r.seats.map(function (s, i) {
+        return { s: s, i: i, x: s.colIndex };
+      });
+      at.sort(function (a, b) {
+        return a.x - b.x || a.i - b.i;
+      });
+      r.seats = at.map(function (entry) {
+        return entry.s;
+      });
+    });
+
     var columns = 0;
     var seatCount = 0;
     var selected = 0;
@@ -1032,6 +1152,7 @@
         screenName: info.screenName || info.movieTitle,
         sourceUrl: location.href,
         theatreName: info.theatreName,
+        venueCode: info.venueCode || "",
         screenLabel: info.screenName,
         screenText: info.screenName,
         showTime: info.showTime || "",
@@ -1138,6 +1259,7 @@
       diagnostics.rawTexts = (c.texts || []).length;
       diagnostics.canvasSeats = paired.seats.length;
       diagnostics.duplicates = paired.duplicates || 0;
+      diagnostics.accessible = paired.accessible || 0;
       diagnostics.orphanNumbers = paired.orphanNumbers;
       diagnostics.canvasIndex = c.index;
 

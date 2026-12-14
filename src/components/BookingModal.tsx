@@ -140,7 +140,7 @@ function ModalBody({
             className="flex items-center gap-1.5 border border-ink-600 bg-ink-900 px-2 py-1"
           >
             <span className="font-mono text-[11px] text-paper-100">
-              {s.row}-{s.number}
+              {s.row}-{s.label || s.number}
             </span>
             <span className="font-mono text-[9px] text-slate-500">
               {CURRENCY}

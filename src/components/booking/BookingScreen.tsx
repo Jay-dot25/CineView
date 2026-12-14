@@ -221,7 +221,7 @@ export default function BookingScreen({
             {hovered ? (
               <>
                 Row <b className="text-slate-900">{hovered.row}</b> Seat{" "}
-                <b className="text-slate-900">{hovered.number}</b> ·{" "}
+                <b className="text-slate-900">{hovered.label || hovered.number}</b> ·{" "}
                 {hovered.tierLabel} · {CURRENCY}
                 {hovered.price}
                 {hovered.status === "booked" && " · Occupied"}
@@ -261,10 +261,10 @@ export default function BookingScreen({
                 {summary.seats.map((s) => (
                   <li key={s.id}>
                     <span className="inline-flex h-6 items-center border border-paper-400 bg-paper-50 pl-1.5 font-mono text-[10px] text-slate-700">
-                      {s.row}-{s.number}
+                      {s.row}-{s.label || s.number}
                       <button
                         onClick={() => deselectSeat(s.id)}
-                        aria-label={`Remove seat ${s.row} ${s.number}`}
+                        aria-label={`Remove seat ${s.row} ${s.label || s.number}`}
                         className="ml-1 grid h-6 w-5 place-items-center text-slate-400 transition-colors duration-100 hover:text-crimson-600"
                       >
                         <CloseIcon size={10} />

@@ -39,6 +39,14 @@ export interface Screening {
     movieTitle: string;
     theatreInfo: string;
     sourceUrl?: string;
+    /**
+     * Seats the host page already had picked when the map was read.
+     *
+     * They are selected in the store on load, not just coloured: a user who
+     * picked two seats on BookMyShow must see those two in the bottom bar with
+     * their real subtotal, not an empty selection and a hint to start again.
+     */
+    preselected?: string[];
   };
 }
 
@@ -76,6 +84,8 @@ export function screeningFromGrid(
     statuses?: Map<string, SeatStatus>;
     /** domKey per seat id, for mapping back to the host page. */
     domKeys?: Map<string, string>;
+    /** Seat ids the host page already had selected, in page order. */
+    preselected?: string[];
     embed?: { movieTitle: string; theatreInfo: string; sourceUrl?: string };
   }
 ): Screening {
@@ -127,7 +137,11 @@ export function screeningFromGrid(
     seats,
     bestSeatId,
     embed: opts.embed
-      ? { ...opts.embed, domKeys: opts.domKeys ?? new Map() }
+      ? {
+          ...opts.embed,
+          domKeys: opts.domKeys ?? new Map(),
+          preselected: opts.preselected ?? [],
+        }
       : undefined,
   };
 }
@@ -264,12 +278,26 @@ export const useBookingStore = create<BookingState>((set, get) => ({
     const keep = preserve && current.screening !== null;
 
     // Keep only ids that still exist and are still selectable.
-    const stillValid = keep
+    let stillValid = keep
       ? current.selectedSeatIds.filter((id) => {
           const seat = screening.seats.find((x) => x.id === id);
           return seat && seat.status === "available";
         })
       : [];
+
+    /* A fresh map carries the host page's own selection. BookMyShow lets a user
+       pick seats before opening 3D, and those picks are what they came to look
+       at, so they arrive selected, focused and priced rather than being thrown
+       away and left for the user to repeat. */
+    if (!keep) {
+      const carried = (screening.embed?.preselected ?? [])
+        .filter((id) => {
+          const seat = screening.seats.find((x) => x.id === id);
+          return !!seat && seat.status === "available";
+        })
+        .slice(0, MAX_SEATS);
+      stillValid = Array.from(new Set(carried));
+    }
 
     set({
       showtimeId: screening.showtime.id,
@@ -277,13 +305,21 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       selectedSeatIds: stillValid,
       deselectedSeatIds: [],
       toggleHistory: keep ? current.toggleHistory : [],
-      focusedSeatId: stillValid.includes(current.focusedSeatId ?? "")
+      // The first pick on the page is the one the user is looking at, so it is
+      // where the camera starts; a preserved selection keeps its own focus.
+      focusedSeatId: keep && stillValid.includes(current.focusedSeatId ?? "")
         ? current.focusedSeatId
-        : stillValid[stillValid.length - 1] ?? null,
+        : stillValid[0] ?? null,
       hoveredSeatId: null,
-      // Zero seats selected must mean Aerial, never a stale seat camera.
+      /* Seat View when something is selected, Aerial when nothing is: a
+         camera starting inside the hall with no seat to sit in is the empty,
+         disorienting view this avoids. */
       cameraMode:
-        stillValid.length === 0 ? "aerial" : keep ? current.cameraMode : "aerial",
+        stillValid.length === 0
+          ? "aerial"
+          : keep
+            ? current.cameraMode
+            : "firstPerson",
       recommendation: null,
       booking: { phase: "idle", ticket: null },
     });
