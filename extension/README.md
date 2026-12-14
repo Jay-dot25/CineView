@@ -258,7 +258,7 @@ DOM path stays for a venue that renders real elements.
 
 | File | World | Role |
 | --- | --- | --- |
-| `bmsCanvasHook.js` | `MAIN`, `document_start` | Reads the Konva stage on demand, and wraps the canvas methods as a fallback |
+| `bmsCanvasHook.js` | `MAIN`, `document_start` | Always installed, idempotent: reads the Konva stage on demand, and wraps the canvas methods as a fallback |
 | `bmsParser.js` | isolated, `document_idle` | Turns the Konva seats, the recorded draw calls or the DOM into the viewer payload |
 
 ### The Konva scene graph
@@ -281,6 +281,58 @@ Because the coordinates are the page's own and are not the current transform, a
 pinch zoom, a pan, a showtime switch inside the SPA or a mobile re-layout cannot
 change what the reader reports. A snapshot is taken **on demand**, when the user
 clicks, so nothing depends on having caught the first paint.
+
+### Installing on every page, and surviving a route change
+
+The hook registers its `message` listener at `document_start` on **every**
+bookmyshow.com page and never returns early on a route it does not recognise.
+BookMyShow reaches `/seat-layout/...` by client-side routing, so a hook that ran
+on the film page and bailed out because the URL had no seat layout in it would
+be absent for the entire visit: the content script would then ask a world
+nobody was listening in and every scan would come back with zero seats. Reading
+the scene graph costs nothing until it is asked for, so the route decides when
+the reader is used, not whether it exists.
+
+A second copy of the file is a no-op, because `window.__CINEVIEW_BMS_HOOK_INSTALLED__`
+is checked first. That matters for the injection below: two listeners would
+answer each request twice.
+
+### The handshake
+
+One capture is one request per attempt, each with a **250ms** deadline, and at
+most **four** attempts per scan. A silent world is retried, not trusted:
+
+1. attempt 1 and 2 are plain requests;
+2. if both go unanswered, the content script sends `CINEVIEW_INJECT_HOOK` to
+   the service worker, which runs
+   `chrome.scripting.executeScript({ target: { tabId }, files: ["bmsCanvasHook.js"], world: "MAIN" })`
+   and answers `{ ok: true }`. Nothing is reloaded: Konva keeps every `seatObj`
+   in memory, so the room is readable the moment the file lands;
+3. the request is repeated. Four unanswered attempts end the scan with
+   `hookAlive: false` and a reason, which the overlay prints.
+
+Every reply carries telemetry, even a failing one, and the overlay's
+diagnostics box shows it:
+
+| Field | Meaning |
+| --- | --- |
+| `hookAlive` | the main world answered at all |
+| `hasKonva`, `stageCount` | whether the page uses Konva, and how many stages it has |
+| `seatGroupCount` | groups carrying `attrs.seatObj` on the chosen stage |
+| `konvaError` | the error text, when reading the stage threw |
+
+The reply is stripped to JSON primitives in the main world before it is posted:
+seat nodes stay in-world, every seat field is a string, number or boolean, and
+a page record holding a function or a nested object cannot make `postMessage`
+throw `DataCloneError`. Konva's `getChildren()` collections go through an
+array-like reader for the same reason they break naive code: they are not
+`Array`s.
+
+The DOM probe is a different path and is deliberately quiet: it is throttled to
+one parse per 400ms and passes `{ quiet: true }`, so the page's own churn cannot
+produce the forty identical `scan canvases=0` lines per second that read like a
+broken loop. The logged parse is the one a click runs. The grid watcher is one
+trailing debounce (300ms) with a 600ms floor between re-evaluations.
 
 Tier headers and the screen caption come from the same stage: `Text` nodes that
 are not inside a seat group, and an `Image` whose `alt` names the screen. The
@@ -463,7 +515,7 @@ mapping exists for.
 | `manifest.json` | MV3 declaration: permissions, content scripts, popup, icons |
 | `routes.js` | The single URL allowlist: BookMyShow and District seat-layout routes, plus the local test pages |
 | `metadata.js` | Header text: leaf joining, chrome stripping, time and screen separation |
-| `bmsCanvasHook.js` | Main-world Konva reader and canvas recorder, `document_start`, BookMyShow only |
+| `bmsCanvasHook.js` | Main-world Konva reader and canvas recorder, `document_start` on every BookMyShow page, idempotent, injectable on demand |
 | `bmsParser.js` | BookMyShow parser: Konva first, then DOM, then canvas pairing |
 | `seatParser.js` | Scopes, filters and measures the grid into the payload above |
 | `layoutCache.js` | `chrome.storage.local` structure cache, hit/miss/merge |

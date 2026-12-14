@@ -1411,12 +1411,16 @@
   function parse(options) {
     var opts = options || {};
     var captured = opts.captured || null;
+    /* A probe (the button asking whether there is anything to say) must not
+       fill the console: the page churns, and a quiet probe is the difference
+       between one useful line per click and a wall of identical ones. */
+    var quiet = opts.quiet === true;
     var info = meta();
 
     var domSeats = collectDomSeats();
     var primary = choosePrimaryCanvas(captured);
     var konva = (captured && captured.konva) || null;
-    logCapture("scan", captured, primary);
+    if (!quiet) logCapture("scan", captured, primary);
     /* The rail is only read when the parse will actually use the DOM, or as a
        last-resort label source for a capture that drew no labels of its own. */
     var railLabels = [];
@@ -1528,7 +1532,7 @@
     if (!seats.length) {
       diagnostics.reason = "no seats found";
       try {
-        console.info(
+        if (!quiet) console.info(
           "[CineView 3D BMS] no seats:",
           "domSeats=" + diagnostics.domSeats,
           "canvasBoxes=" + diagnostics.rawBoxes,
@@ -1555,7 +1559,7 @@
     if (!rows.length) {
       diagnostics.reason = "no rows found";
       try {
-        console.info("[CineView 3D BMS] no rows:", "seats=" + seats.length);
+        if (!quiet) console.info("[CineView 3D BMS] no rows:", "seats=" + seats.length);
       } catch (e) {
         /* ignore */
       }
@@ -1574,7 +1578,7 @@
     if (!bundle) {
       diagnostics.reason = "payload empty";
       try {
-        console.info("[CineView 3D BMS] empty payload:", "rows=" + rows.length);
+        if (!quiet) console.info("[CineView 3D BMS] empty payload:", "rows=" + rows.length);
       } catch (e) {
         /* ignore */
       }
@@ -1613,7 +1617,7 @@
         });
       });
       try {
-        console.info(
+        if (!quiet) console.info(
           "[CineView 3D BMS]",
           "source=konva",
           "seats=" + bundle.summary.seats,
@@ -1636,7 +1640,7 @@
     }
 
     try {
-      console.info(
+      if (!quiet) console.info(
         "[CineView 3D BMS]",
         "source=" + source,
         "boxes=" + diagnostics.rawBoxes,

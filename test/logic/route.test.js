@@ -430,6 +430,58 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       /clicked.requestId = data.requestId/.test(hookSrc));
   }
 
+  /* ---------------------------------------------------------------- */
+  console.log("\nthe live bug: the hook, the injection, and the handshake");
+  {
+    const hookSrc = fs.readFileSync(path.join(__dirname, "..", "..", "extension/bmsCanvasHook.js"), "utf8");
+    const contentSrc = fs.readFileSync(path.join(__dirname, "..", "..", "extension/content.js"), "utf8");
+    const backgroundSrc = fs.readFileSync(path.join(__dirname, "..", "..", "extension/background.js"), "utf8");
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(__dirname, "..", "..", "extension/manifest.json"), "utf8")
+    );
+
+    check("the hook installs on every page, with no route guard",
+      hookSrc.indexOf("__CINEVIEW_BMS_HOOK_INSTALLED__") >= 0 &&
+        !/seat-?layout[^\n]*return/.test(hookSrc) &&
+        !/PATH_OK/.test(hookSrc));
+    check("a second injection is a no-op",
+      /if \(window\[INSTALL_FLAG\]\) return;/.test(hookSrc));
+    check("Konva lists go through an array-like reader",
+      /function toArrayLike\(/.test(hookSrc) && /toArrayLike\(K\.stages\)/.test(hookSrc));
+    check("the reply keeps the telemetry even when the capture throws",
+      /hookAlive: true/.test(hookSrc) && /konvaError/.test(hookSrc) && /seatGroupCount/.test(hookSrc));
+    check("the reply is stripped to primitives before it is posted",
+      /serialising the Konva snapshot/.test(hookSrc) && /seatsOut\.push/.test(hookSrc));
+    check("a reply that cannot be cloned still says the hook is alive",
+      /reply could not be cloned/.test(hookSrc));
+
+    check("the content script retries a silent world",
+      /CAPTURE_ATTEMPTS = 4/.test(contentSrc) && /CAPTURE_TIMEOUT = 250/.test(contentSrc));
+    check("and asks the worker to inject the hook",
+      /CINEVIEW_INJECT_HOOK/.test(contentSrc) && /function injectHook/.test(contentSrc));
+    check("the overlay reports the capture telemetry",
+      /Konva stages/.test(contentSrc) && /Hook replied/.test(contentSrc) && /Hook error/.test(contentSrc));
+    check("the probe is throttled and quiet",
+      /PARSE_PROBE_MS/.test(contentSrc) && /quiet: true/.test(contentSrc));
+    check("the grid watcher is a debounce, not a timer per mutation",
+      /COOLDOWN_MS = 600/.test(contentSrc) && /if \(timer\) clearTimeout\(timer\)/.test(contentSrc));
+
+    check("the worker injects into the main world",
+      /world: "MAIN"/.test(backgroundSrc) && /files: \["bmsCanvasHook\.js"\]/.test(backgroundSrc));
+    check("the manifest allows scripting and loads the hook at document_start",
+      (manifest.permissions || []).indexOf("scripting") >= 0 &&
+        (manifest.content_scripts || []).some(
+          (cs) => (cs.js || []).indexOf("bmsCanvasHook.js") >= 0 && cs.run_at === "document_start"
+        ));
+    const hookScript = (manifest.content_scripts || []).filter(
+      (cs) => (cs.js || []).indexOf("bmsCanvasHook.js") >= 0
+    )[0];
+    check("the hook matches every bookmyshow page, not only seat layouts",
+      !!hookScript && (hookScript.matches || []).some((m) => /bookmyshow\.com\/\*/.test(m)),
+      hookScript && hookScript.matches);
+    check("the manifest version moved with the fix", manifest.version === "1.5.0", manifest.version);
+  }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();
