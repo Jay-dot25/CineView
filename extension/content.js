@@ -35,7 +35,67 @@
     return ROUTES ? ROUTES.reasonFor(location) : "unsupported-host";
   }
 
+  /** Which parser to run: "bookmyshow", "district", or "" when refused. */
+  function currentSite() {
+    return ROUTES ? ROUTES.siteOf(location) : "unknown";
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* BookMyShow canvas capture bridge                                    */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * The seat grid on BookMyShow exists only as draw calls in the page's own
+   * JavaScript world. `bmsCanvasHook.js` records them and answers a message;
+   * this is the isolated-world side of that conversation.
+   *
+   * Only ever asked when the user has already pressed a button, so nothing here
+   * runs while the page is merely open.
+   */
+  var CAPTURE_REQUEST = "cineview:bms-capture-request";
+  var CAPTURE_RESPONSE = "cineview:bms-capture-response";
+  var CAPTURE_TIMEOUT = 900;
+
+  function requestCanvasCapture(cb) {
+    if (currentSite() !== "bookmyshow") return cb(null);
+    var settled = false;
+    var timer = null;
+    var requestId = "cap-" + Date.now() + "-" + Math.floor(Math.random() * 1e6);
+
+    function finish(result) {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      window.removeEventListener("message", onMessage);
+      cb(result);
+    }
+
+    function onMessage(event) {
+      var data = event && event.data;
+      if (!data || data.type !== CAPTURE_RESPONSE) return;
+      if (data.requestId && data.requestId !== requestId) return;
+      finish(data);
+    }
+
+    window.addEventListener("message", onMessage);
+    try {
+      window.postMessage({ type: CAPTURE_REQUEST, requestId: requestId }, "*");
+    } catch (e) {
+      finish(null);
+      return;
+    }
+    // A page without the hook never answers, and the DOM path still works, so
+    // this is a wait with a floor, not a failure.
+    timer = setTimeout(function () {
+      finish(null);
+    }, CAPTURE_TIMEOUT);
+  }
+
   var BUTTON_ID = "cineview-3d-launch";
+
+  function toArray(list) {
+    return Array.prototype.slice.call(list || []);
+  }
 
   var state = {
     viewerUrl: DEFAULT_VIEWER,
@@ -45,6 +105,8 @@
     pending: null,
     /** The last parse result for this route, invalidated on any DOM change. */
     parsed: null,
+    /** Canvas seat id to click action, from the BookMyShow parser. */
+    seatActions: null,
     parsing: false,
     lastPath: "",
     /** Set while the user has explicitly asked for the overlay. */
@@ -173,7 +235,11 @@
     var btn = mountButton();
     if (!btn) return;
     var found = parseNow();
-    btn.classList.toggle("cineview-fab-hidden", !found);
+    // On BookMyShow the grid may be canvas-only, which a synchronous parse
+    // cannot see. The button is shown on the route regardless, and the parse
+    // happens when the user presses it.
+    var waiting = currentSite() === "bookmyshow" ? false : !found;
+    btn.classList.toggle("cineview-fab-hidden", waiting);
     btn.title = found
       ? "Open this exact seat map in 3D"
       : "Waiting for the seat grid to render";
@@ -197,12 +263,21 @@
   /* Parsing                                                             */
   /* ------------------------------------------------------------------ */
 
+  /** The synchronous half: enough to mount the button and show a readout. */
   function parseNow() {
     if (state.parsed) return state.parsed;
     if (state.parsing) return null;
     state.parsing = true;
     try {
-      if (window.__CineViewSeatParser) {
+      if (currentSite() === "bookmyshow") {
+        // Canvas seats are not in the DOM, so a capture-less parse can only
+        // report the DOM path. The button still mounts: the real parse happens
+        // on the click, once the capture has been asked for.
+        state.parsed = window.__CineViewBmsParser
+          ? window.__CineViewBmsParser.parse({ captured: null })
+          : null;
+        if (state.parsed && !state.parsed.payload) state.parsed = null;
+      } else if (window.__CineViewSeatParser) {
         state.parsed = window.__CineViewSeatParser.parse(document);
       }
     } catch (e) {
@@ -210,6 +285,27 @@
     }
     state.parsing = false;
     return state.parsed;
+  }
+
+  /**
+   * The asynchronous parse used when the overlay opens: DOM first, then the
+   * canvas capture, then whichever of the two actually found seats.
+   */
+  function parseFull(done) {
+    var site = currentSite();
+    if (site !== "bookmyshow" || !window.__CineViewBmsParser) {
+      done(parseNow());
+      return;
+    }
+    requestCanvasCapture(function (captured) {
+      var result = null;
+      try {
+        result = window.__CineViewBmsParser.parse({ captured: captured });
+      } catch (e) {
+        result = null;
+      }
+      done(result && result.payload ? result : null);
+    });
   }
 
   /**
@@ -244,17 +340,48 @@
    */
   function openOverlay(forceFresh) {
     if (forceFresh) state.parsed = null;
+    var site = currentSite();
     var live = parseNow();
+
+    if (site === "bookmyshow") {
+      // One frame out, so the capture request can be answered before the
+      // overlay appears; the button press is the only reason we ask at all.
+      var opened = beginOverlay();
+      parseFull(function (full) {
+        if (full) {
+          deliver(full);
+        } else {
+          if (opened) closeOverlay();
+          flashNoLayout();
+        }
+      });
+      void live;
+      return opened;
+    }
+
     if (!live) {
       flashNoLayout();
       return false;
     }
+    beginOverlay();
+    deliver(live);
+    return true;
+  }
 
+  /** Build and reveal the overlay. No parsing happens here. */
+  function beginOverlay() {
     if (!state.host) buildOverlay();
     state.host.classList.add("cineview-open");
     state.open = true;
     document.documentElement.classList.add("cineview-locked");
+    return true;
+  }
 
+  /** Hand a parse to the viewer, now or as soon as the frame is ready. */
+  function deliver(live) {
+    if (!live) return;
+    state.parsed = live;
+    state.seatActions = live.seatActions || state.seatActions;
     if (state.ready) {
       sendWithCache(live);
     } else {
@@ -262,7 +389,6 @@
       // resolve the cache in `onViewerMessage`.
       state.pending = live;
     }
-    return true;
   }
 
   /**
@@ -281,6 +407,10 @@
       payload: payload,
       summary: live.summary,
       layoutSource: "live",
+      // Canvas seats have no element to click, so the viewer needs to know how
+      // to reach each one. Only the BMS parser produces this.
+      seatActions: live.seatActions || null,
+      site: (payload && payload.site) || currentSite(),
     };
     if (rescan) fresh.rescan = true;
 
@@ -293,7 +423,7 @@
     // the hostname: `district.in` as a theatre name would collide every venue
     // into one entry.
     var theatre = payload.theatreName || "";
-    var screen = payload.screenLabel || payload.screenName || "";
+    var screen = payload.screenKey || payload.screenLabel || payload.screenName || "";
 
     cache.load(theatre, screen, live.fingerprint, function (hit) {
       if (hit && hit.hit && !rescan) {
@@ -305,6 +435,8 @@
             summary: live.summary,
             layoutSource: "cached",
             savedAt: hit.record.savedAt,
+            seatActions: live.seatActions || null,
+            site: (payload && payload.site) || currentSite(),
           });
           return;
         }
@@ -313,6 +445,8 @@
       cache.save({
         theatreName: theatre,
         screenName: screen,
+        site: (payload && payload.site) || currentSite(),
+        showTime: (payload && payload.showTime) || "",
         payload: payload,
         fingerprint: live.fingerprint,
       });
@@ -443,9 +577,26 @@
    * or echoed message harmless.
    */
   function applyToggle(msg) {
+    var wantSelected = msg.selected === true;
+
+    // A canvas seat has no element: the action is a pointer gesture at the
+    // seat's stored page position, followed by a fresh capture.
+    var action = state.seatActions && (state.seatActions[msg.seatId] || state.seatActions[msg.domKey]);
+    if (action && action.kind === "canvas") {
+      clickCanvasAt(action.x, action.y);
+      // The page repaints after the synthetic click; re-read once it has.
+      setTimeout(function () {
+        parseFull(function (full) {
+          if (!full) return;
+          var merged = mergeStatuses(full);
+          if (merged) sendLayout(merged);
+        });
+      }, 120);
+      return;
+    }
+
     var el = findByDomKey(msg.domKey);
     if (!el) return;
-    var wantSelected = msg.selected === true;
     var isSelected = pageSeatSelected(el);
     if (isSelected === wantSelected) return;
     try {
@@ -453,6 +604,90 @@
     } catch (e) {
       /* ignore */
     }
+  }
+
+  /**
+   * Click a canvas seat at a page point.
+   *
+   * BookMyShow listens for pointer events on the canvas, so a bare `click()` is
+   * not enough: the full pointer sequence is dispatched in order, bubbling, at
+   * the seat's own coordinates.
+   */
+  function clickCanvasAt(clientX, clientY) {
+    var canvas = null;
+    var canvases = toArray(document.querySelectorAll("canvas"));
+    var bestArea = 0;
+    for (var i = 0; i < canvases.length; i++) {
+      var b = canvases[i].getBoundingClientRect();
+      var area = b.width * b.height;
+      if (area > bestArea) {
+        bestArea = area;
+        canvas = canvases[i];
+      }
+    }
+    if (!canvas) return;
+
+    var base = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      clientX: clientX,
+      clientY: clientY,
+      button: 0,
+      buttons: 1,
+      pointerId: 1,
+      pointerType: "mouse",
+      isPrimary: true,
+      view: window,
+    };
+    var sequence = [
+      ["pointerover", base],
+      ["pointerenter", base],
+      ["pointermove", base],
+      ["pointerdown", base],
+      ["mousedown", base],
+      ["pointerup", Object.assign({}, base, { buttons: 0 })],
+      ["mouseup", Object.assign({}, base, { buttons: 0 })],
+      ["click", Object.assign({}, base, { buttons: 0 })],
+    ];
+    for (var s = 0; s < sequence.length; s++) {
+      var name = sequence[s][0];
+      var init = sequence[s][1];
+      var ev;
+      try {
+        if (name.indexOf("pointer") === 0 && typeof window.PointerEvent === "function") {
+          ev = new window.PointerEvent(name, init);
+        } else if (name.indexOf("mouse") === 0 || name === "click") {
+          ev = new window.MouseEvent(name, init);
+        } else {
+          ev = new window.PointerEvent(name, init);
+        }
+      } catch (e) {
+        ev = new window.Event(name, { bubbles: true, cancelable: true });
+      }
+      canvas.dispatchEvent(ev);
+    }
+  }
+
+  /**
+   * Re-send the live layout with only the statuses refreshed.
+   *
+   * The geometry the viewer is showing is still valid, so a toggle must not
+   * rebuild the room: only `status`, and only for the seats in the new parse.
+   */
+  function mergeStatuses(fresh) {
+    var payload = fresh && fresh.payload;
+    if (!payload) return null;
+    state.parsed = fresh;
+    state.seatActions = fresh.seatActions || state.seatActions;
+    return {
+      type: "CINEVIEW_LOAD_LAYOUT",
+      payload: payload,
+      summary: fresh.summary,
+      layoutSource: "live",
+      seatActions: state.seatActions || null,
+      site: "bookmyshow",
+    };
   }
 
   /** Is this page seat currently in a selected state, by the page's own marks? */
@@ -492,7 +727,9 @@
           sendResponse({
             ok: false,
             error:
-              routeReason() === "district-listing"
+              routeReason() === "bookmyshow-listing"
+                ? "Open a seat-layout page on bookmyshow.com first."
+                : routeReason() === "district-listing"
                 ? "Open a seat-layout page on district.in first."
                 : "Open a seat-layout page, or the local test page, first.",
           });
@@ -550,5 +787,15 @@
     urlAllowed: urlAllowed,
     onSeatRoute: onSeatRoute,
     routeReason: routeReason,
+    currentSite: currentSite,
+  };
+  // Test surface: the async paths are not reachable from a button in jsdom.
+  window.__CineViewContent = {
+    parseFull: parseFull,
+    requestCanvasCapture: requestCanvasCapture,
+    applyToggle: applyToggle,
+    mergeStatuses: mergeStatuses,
+    clickCanvasAt: clickCanvasAt,
+    state: state,
   };
 })();

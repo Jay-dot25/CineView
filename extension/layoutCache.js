@@ -26,12 +26,14 @@
    * Schema version.
    *
    * v1 was written by a parser that counted District's empty spacer cells as
-   * seats: those entries hold 399 "seats" with no aisles, and merging live
-   * status into that geometry would draw a wall-to-wall room. Bumping the
-   * version invalidates every v1 entry on sight, so a stale cache can never
-   * outlive the bug that produced it.
+   * seats: those entries hold 399 "seats" with no aisles.
+   * v2 was keyed on a concatenated header, so entries exist under names like
+   * `VijayawadaLogin` that no lookup will ever produce again.
+   *
+   * Bumping the version invalidates every older entry on sight, so a stale
+   * cache can never outlive the bug that produced it.
    */
-  var CACHE_VERSION = 2;
+  var CACHE_VERSION = 3;
   var MAX_ENTRIES = 40;
 
   /* A test or the service worker can swap the backing store. */
@@ -196,6 +198,10 @@
         theatreKey: key,
         theatreName: entry.theatreName || "",
         screenName: entry.screenName || "",
+        // Which site the room came from, so saved screens can be grouped and
+        // the same theatre name on two sites cannot be confused for one room.
+        site: entry.site || "",
+        showTime: entry.showTime || "",
         savedAt: Date.now(),
         structure: structureFrom(entry.payload, entry.fingerprint),
       };
