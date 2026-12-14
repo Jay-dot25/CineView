@@ -119,6 +119,113 @@
     return null;
   }
 
+
+  /* ------------------------------------------------------------------ */
+  /* 0. What counts as a seat at all                                     */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * District renders its vertical aisles, its horizontal cross-aisle and the
+   * empty left wings of the lower rows as *cells*: square divs of the same
+   * 24 to 36px as a seat, with no text, no border and a transparent fill.
+   *
+   * Treating those as seats is what produced 399 seat tiles packed wall to
+   * wall with zero aisles. They are floor, not furniture, so every candidate
+   * has to prove it is a seat before it is measured.
+   */
+
+  /** A painted style lookup that never throws (jsdom, detached nodes). */
+  function styleOf(el) {
+    try {
+      return window.getComputedStyle(el);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** `rgba(0, 0, 0, 0)`, `transparent` and `none` all mean "not painted". */
+  function isTransparentColor(v) {
+    if (!v) return true;
+    var s = String(v).trim().toLowerCase();
+    if (s === "transparent" || s === "none" || s === "rgba(0, 0, 0, 0)") return true;
+    var m = s.match(/^rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([\d.]+)\s*\)$/);
+    if (m) return Number(m[1]) === 0;
+    return false;
+  }
+
+  /** The seat's printed number, from its own text or a single child's text. */
+  function seatNumberText(el) {
+    var own = textOfEl(el).replace(/\s+/g, "");
+    if (/^\d{1,2}$/.test(own)) return own;
+    // The number may sit in one child span while a sibling holds the icon.
+    var kids = el.children ? toArray(el.children) : [];
+    for (var i = 0; i < kids.length; i++) {
+      var t = textOfEl(kids[i]).replace(/\s+/g, "");
+      if (/^\d{1,2}$/.test(t)) return t;
+    }
+    return null;
+  }
+
+  /** An occupied marker: a cross glyph, or a real icon child. */
+  function hasOccupiedMark(el) {
+    var t = textOfEl(el).replace(/\s+/g, "");
+    if (/^[\u00d7\u2715\u2716xX+]$/.test(t)) return true;
+    var svgs = el.querySelectorAll ? el.querySelectorAll("svg, img") : [];
+    for (var i = 0; i < svgs.length; i++) {
+      var b = boxOf(svgs[i]);
+      // A zero-size icon is a hidden sprite, not a mark.
+      if (b.width === 0 && b.height === 0) continue;
+      if (b.width >= 4 || b.height >= 4) return true;
+    }
+    return false;
+  }
+
+  /** At least one visible, non-transparent border edge of 1px or more. */
+  function hasVisibleBorder(el) {
+    var st = styleOf(el);
+    if (!st) return false;
+    var sides = [
+      ["borderTopWidth", "borderTopStyle", "borderTopColor"],
+      ["borderRightWidth", "borderRightStyle", "borderRightColor"],
+      ["borderBottomWidth", "borderBottomStyle", "borderBottomColor"],
+      ["borderLeftWidth", "borderLeftStyle", "borderLeftColor"]
+    ];
+    for (var i = 0; i < sides.length; i++) {
+      var w = parseFloat(st[sides[i][0]] || "0");
+      if (!(w >= 1)) continue;
+      if (st[sides[i][1]] === "none" || st[sides[i][1]] === "hidden") continue;
+      if (!isTransparentColor(st[sides[i][2]])) return true;
+    }
+    return false;
+  }
+
+  /** A fill that differs from the cell's parent, so the cell is painted. */
+  function hasDistinctFill(el) {
+    var fill = fillOf(el);
+    if (!fill) return false;
+    var parent = el.parentElement;
+    var parentFill = parent ? fillOf(parent) : null;
+    if (!parentFill) return true;
+    var a = rgbOf(fill);
+    var b = rgbOf(parentFill);
+    if (!a || !b) return true;
+    return distance(a, b) > 12;
+  }
+
+  /**
+   * Does this element carry real seat content?
+   *
+   * One of: a 1 to 2 digit number, an occupied marker, a visible border, or a
+   * fill that differs from its surroundings. Everything else is a spacer.
+   */
+  function hasSeatSignal(el) {
+    if (seatNumberText(el) !== null) return true;
+    if (hasOccupiedMark(el)) return true;
+    if (hasVisibleBorder(el)) return true;
+    if (hasDistinctFill(el)) return true;
+    return false;
+  }
+
   /* ------------------------------------------------------------------ */
   /* 1. Scope                                                            */
   /* ------------------------------------------------------------------ */
@@ -307,7 +414,7 @@
       if (!d) continue;
       var hinted = SEAT_HINT.test(d);
       if (!hinted) {
-        // A bare number is not proof of a seat: "SC 3 CHRISTIE · 08:10 AM"
+        // A bare number is not proof of a seat: "SC 3 CHRISTIE, 08:10 AM"
         // matches a seat-number pattern. Without a seat hint the element has to
         // be an interactive tile whose own text is just the number.
         if (!parseSeatNumber(el)) continue;
@@ -319,6 +426,9 @@
         if (!interactive) continue;
         if (textOfEl(el).length > 4) continue;
       }
+      // The decisive filter: a spacer cell has no number, no mark, no border
+      // and no fill of its own. It is floor, so it must not become a seat.
+      if (!hasSeatSignal(el)) continue;
       rough.push(el);
     }
     if (!rough.length) return [];
@@ -548,51 +658,128 @@
   }
 
   function hasCrossGlyph(el) {
-    var t = textOfEl(el);
-    if (!t) return false;
-    // A lone multiplication sign, an x, or a dash means "no seat here".
-    return /^[\u00d7\u2715\u2716xX\u2013\u2014-]$/.test(t);
+    return hasOccupiedMark(el);
   }
 
+  /**
+   * Is the seat tile disabled *by the page*?
+   *
+   * Only explicit, semantic signals count. A tile the page has styled as
+   * unavailable without telling anyone is caught by `hasFaintDisabledStyle`
+   * below, which needs a measured grey-out, never a guess.
+   */
   function isDisabled(el) {
     if (el.disabled === true) return true;
     if (attr(el, "aria-disabled") === "true") return true;
     if (attr(el, "disabled") !== null && attr(el, "disabled") !== "false") return true;
     if (attr(el, "data-available") === "false") return true;
     if (attr(el, "data-status") && BOOKED_HINT.test(attr(el, "data-status"))) return true;
+    if (!isInteractive(el)) return true;
+    return false;
+  }
+
+  /** `pointer-events: none` plus no tab stop means the page refuses input. */
+  function isInteractive(el) {
+    if (el.tagName === "BUTTON" || el.tagName === "A" || el.tagName === "INPUT") {
+      return el.disabled !== true;
+    }
+    var st = styleOf(el);
+    if (st && st.pointerEvents === "none") return false;
+    if (attr(el, "role") === "button") return true;
+    if (attr(el, "tabindex") === "-1") return false;
+    // A div or span seat that is clickable has a tabindex or a click handler we
+    // cannot see; absent any refusal signal, treat it as interactive.
+    return true;
+  }
+
+  /** Is this tile available, going by its own painted number and light fill? */
+  function isLightFill(el) {
+    var rgb = rgbOf(fillOf(el));
+    if (!rgb) return false;
+    var lum = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114;
+    return lum >= 170;
+  }
+
+  /** A fill the page only uses for "not for you": grey, low chroma, no number. */
+  function hasFaintDisabledStyle(el) {
+    var st = styleOf(el);
+    if (!st) return false;
+    var opacity = parseFloat(st.opacity || "1");
+    if (opacity < 0.6) return true;
+    var rgb = rgbOf(st.color);
+    if (rgb) {
+      var lum = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114;
+      // Very light grey text on a light tile is unreadable, so the page is
+      // telling us the seat is not on offer.
+      if (lum > 150 && isLightFill(el)) return true;
+    }
     return false;
   }
 
   /**
    * Status for one seat.
    *
-   * Order matters: an explicit booked signal wins, then an explicit selected
-   * flag, then the verified fill model, then available. A seat is only reported
-   * as `selected` when its fill genuinely differs from both reference fills.
+   * The order is the whole point, because live District is light mode and its
+   * available seats are *bordered boxes with a number*, not coloured blocks.
+   *
+   *   1. an explicit unavailable signal (disabled, aria, disabled styles);
+   *   2. an explicit selected signal (aria-pressed, selected class);
+   *   3. an occupied marker with no seat number;
+   *   4. a solid, saturated fill with light text: that is the page's own
+   *      "selected" state, whatever hue it uses;
+   *   5. a 1 to 2 digit number on a light, bordered tile: available;
+   *   6. otherwise fall back to the measured fill model, then available.
+   *
+   * Step 4 before step 5 matters: a selected tile also has a number and also
+   * has a border, so colour has to win first.
    */
   function statusFor(el, model) {
     var d = descriptors(el);
+    var number = seatNumberText(el);
 
+    // 1. Unavailable
     if (isDisabled(el)) return "booked";
-    if (hasCrossGlyph(el) && !parseSeatNumber(el)) return "booked";
     if (BOOKED_HINT.test(d)) return "booked";
+    if (!number && hasOccupiedMark(el)) return "booked";
+    if (!number && hasFaintDisabledStyle(el)) return "booked";
+
+    // 2. Selected by explicit state
     if (attr(el, "aria-pressed") === "true") return "selected";
-    if (SELECTED_HINT.test(clsOf(el)) || SELECTED_HINT.test(attr(el, "data-state") || "")) {
-      return "selected";
-    }
+    if (SELECTED_HINT.test(clsOf(el))) return "selected";
+    if (SELECTED_HINT.test(attr(el, "data-state") || "")) return "selected";
 
     var fill = fillOf(el);
     var rgb = rgbOf(fill);
-    if (rgb && model.availableRgb) {
-      var toAvail = distance(rgb, model.availableRgb);
-      var toBooked = model.bookedRgb ? distance(rgb, model.bookedRgb) : Infinity;
-      // Clearly not the available fill and clearly not the booked fill.
-      if (toAvail > 70 && toBooked > 70) return "selected";
-      // Clearly the booked fill and not the available one.
-      if (toBooked <= 40 && toAvail > 70) return "booked";
-      return "available";
+
+    // 4. Selected by solid colour
+    if (rgb) {
+      var sat = Math.max(rgb[0], rgb[1], rgb[2]) - Math.min(rgb[0], rgb[1], rgb[2]);
+      var lum = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114;
+      var textRgb = rgbOf(styleOf(el) ? styleOf(el).color : null);
+      var lightText = textRgb
+        ? textRgb[0] * 0.299 + textRgb[1] * 0.587 + textRgb[2] * 0.114 > 190
+        : false;
+      // Saturated and mid-to-dark, with light text: the page's active state.
+      if (sat > 45 && lum < 165 && lightText) return "selected";
+      // The same test against the measured model, for pages whose state colour
+      // is muted rather than saturated.
+      if (model && model.availableRgb && model.bookedRgb && number) {
+        var toAvail = distance(rgb, model.availableRgb);
+        var toBooked = distance(rgb, model.bookedRgb);
+        if (toAvail > 90 && toBooked > 90) return "selected";
+      }
     }
 
+    // 5. A number on a light tile is an on-sale seat.
+    if (number && isLightFill(el)) return "available";
+    if (number && hasVisibleBorder(el)) return "available";
+
+    // 6. Measured fallback.
+    if (rgb && model && model.availableRgb) {
+      var toA = distance(rgb, model.availableRgb);
+      var toB = model.bookedRgb ? distance(rgb, model.bookedRgb) : Infinity;
+      if (toB <= 40 && toA > 70) return "booked";
+    }
     if (AVAILABLE_HINT.test(d)) return "available";
     return "available";
   }
@@ -635,6 +822,71 @@
     return null;
   }
 
+  /**
+   * Read the printed row label that sits to the left of a row's vertical
+   * centre.
+   *
+   * District prints `Z`, `J`, `I`, ... `AA` in a gutter column, not inside the
+   * seat tiles, so the seat ids are the only other source. Reading the gutter
+   * first is what keeps `AA` from collapsing to a generated letter and keeps
+   * `I` from being skipped by a naive A-to-Z fallback.
+   *
+   * `items` are the row's seat measurements; `scroller` makes the read safe
+   * when the grid is scrolled.
+   */
+  function labelFromGutter(items, scroller, seatEls) {
+    if (!items.length) return null;
+
+    // The row's vertical centre and its left-most seat edge.
+    var y = 0;
+    var left = Infinity;
+    for (var i = 0; i < items.length; i++) {
+      y += items[i].top + (items[i].h || 20) / 2;
+      if (items[i].left < left) left = items[i].left;
+    }
+    y = y / items.length;
+    // A label element must be wide enough to hold "AA" and close enough to the
+    // row to belong to it.
+    var rowHeight = Math.max(16, items[0].h || 20);
+
+    // Candidate labels: the row container's own children, plus the seat
+    // parent's children, plus any element in the grid wrapper with 1 to 2
+    // letters and no digits.
+    var roots = [];
+    var container = rowContainerOf(seatEls[0]);
+    if (container && container.parentElement) roots.push(container.parentElement);
+    if (container) roots.push(container);
+    var grid = seatEls[0].closest
+      ? seatEls[0].closest("[class*='seat' i]")
+      : null;
+    if (grid && grid !== container) roots.push(grid);
+
+    var best = null;
+    var bestScore = Infinity;
+    for (var r = 0; r < roots.length; r++) {
+      var nodes = toArray(roots[r].querySelectorAll("*"));
+      for (var n = 0; n < nodes.length; n++) {
+        var el = nodes[n];
+        if (el.children && el.children.length > 2) continue;
+        var t = textOfEl(el).replace(/\s+/g, "");
+        if (!/^[A-Za-z]{1,3}$/.test(t)) continue;
+        if (/^[Ss][Cc]$|^[Oo][Kk]$|^[Xx]$/.test(t)) continue;
+        var b = contentBox(el, scroller);
+        if (b.width === 0 && b.height === 0) continue;
+        // Left of the first seat, vertically centred on the row.
+        if (b.left + b.width > left + 2) continue;
+        if (Math.abs(b.top + b.height / 2 - y) > rowHeight * 0.9) continue;
+        var score = Math.abs(b.top + b.height / 2 - y) + (left - b.left) * 0.02;
+        if (score < bestScore) {
+          bestScore = score;
+          best = t.toUpperCase();
+        }
+      }
+      if (best) break;
+    }
+    return best;
+  }
+
   function labelFromSeats(seatEls) {
     var votes = Object.create(null);
     var best = null;
@@ -669,6 +921,9 @@
     items.sort(function (a, b) {
       return a.top - b.top || a.left - b.left;
     });
+    var hasLayout = items.some(function (i) {
+      return i.h > 1;
+    });
     var tol = Math.max(4, median(items.map(function (i) { return i.h; })) * 0.5);
     var rows = [];
     var current = null;
@@ -680,7 +935,7 @@
         var key = container ? containerIndex(container) : 0;
         if (!current || key !== current.key) {
           current = { top: key, key: key, items: [] };
-          bands.push(current);
+          rows.push(current);
         }
         current.items.push(it);
         continue;
@@ -728,6 +983,17 @@
    * one empty column stays exactly one missing index: the aisle survives.
    */
   function assignColumns(rows) {
+    // A room whose seats are laid out on a *fixed pitch grid* (District: every
+    // cell, seat or spacer, is one pitch wide) gives the cleanest reconstruction:
+    // the cell index is the column, so an empty wing or an aisle is simply a
+    // column with no seat. It is only trusted when every seat left edge lands
+    // on that grid, so a page with irregular spacing falls through to the
+    // measured-pitch path below.
+    var gridStep = detectGridStep(rows);
+    if (gridStep) {
+      return assignColumnsFromGrid(rows, gridStep);
+    }
+
     var pitchCandidates = [];
     for (var i = 0; i < rows.length; i++) {
       var items = rows[i].items;
@@ -739,6 +1005,10 @@
     var pitch = median(pitchCandidates);
     if (!pitch || pitch < 4) pitch = 20;
 
+    // The origin is the left edge of the widest row's first seat: the row that
+    // reaches furthest left sets column 0, so an empty left wing shows up as
+    // missing indices rather than as a shifted grid. Rows shorter on the left
+    // then start at the column they really occupy.
     var origin = Infinity;
     for (var r = 0; r < rows.length; r++) {
       var first = rows[r].items[0];
@@ -753,6 +1023,61 @@
       }
     }
     return { pitch: pitch, origin: origin };
+  }
+
+  /**
+   * The pitch grid of a fixed-layout seat map, or 0 if there is not one.
+   *
+   * Spacer cells are removed *before* this runs, so the remaining seats show
+   * only the gaps between blocks. The real pitch is the smallest gap, and the
+   * test is that every left edge is a whole number of pitches from the origin.
+   */
+  function detectGridStep(rows) {
+    var lefts = [];
+    var diffs = [];
+    for (var i = 0; i < rows.length; i++) {
+      var items = rows[i].items;
+      for (var j = 0; j < items.length; j++) {
+        lefts.push(items[j].left);
+        if (j > 0) {
+          var d = items[j].left - items[j - 1].left;
+          if (d > 2) diffs.push(d);
+        }
+      }
+    }
+    if (lefts.length < 4 || diffs.length < 2) return 0;
+    var step = median(diffs);
+    if (!step || step < 6) return 0;
+
+    var snap = 0;
+    var checked = 0;
+    for (var k = 0; k < lefts.length && checked < 60; k++) {
+      var idx = lefts[k] / step;
+      if (Math.abs(idx - Math.round(idx)) < 0.08) snap++;
+      checked++;
+    }
+    return snap / checked >= 0.9 ? step : 0;
+  }
+
+  /**
+   * Columns straight from the fixed grid. The origin is snapped to the pitch
+   * grid too, so a 1px sub-pixel offset between rows cannot shift a block.
+   */
+  function assignColumnsFromGrid(rows, step) {
+    var minLeft = Infinity;
+    for (var i = 0; i < rows.length; i++) {
+      for (var j = 0; j < rows[i].items.length; j++) {
+        if (rows[i].items[j].left < minLeft) minLeft = rows[i].items[j].left;
+      }
+    }
+    var origin = Math.round(minLeft / step) * step;
+    for (var r = 0; r < rows.length; r++) {
+      for (var s = 0; s < rows[r].items.length; s++) {
+        var it = rows[r].items[s];
+        it.colIndex = Math.max(0, Math.round((it.left - origin) / step));
+      }
+    }
+    return { pitch: step, origin: origin, grid: true };
   }
 
   /**
@@ -919,6 +1244,78 @@
     return "";
   }
 
+  /**
+   * Normalise a screen label to just its room token.
+   *
+   * District prints `SC 3 CHRISTIE 4K` in one place and truncates it to
+   * `SC 3 CHRISTI...` in the showtime pill. Both are the same room, and the
+   * cache key has to agree, so the label kept for keying is the `SC n` token.
+   */
+  function screenToken(text) {
+    if (!text) return "";
+    var m = String(text).match(/\b(SC|AUDI|AUDI\s*AUD|SCREEN)\s*[-:#]?\s*(\d{1,2})\b/i);
+    if (m) return (m[1].toUpperCase() === "AUDI" ? "AUDI" : m[1].toUpperCase()) + " " + m[2];
+    return String(text).replace(/\s+/g, " ").trim();
+  }
+
+  /**
+   * The theatre name, taken from District's header subtitle.
+   *
+   *   "17 Dec, 11:10 AM at Capital Cinemas Trendset Mall, Vijayawada"
+   *      gives  "Capital Cinemas Trendset Mall, Vijayawada"
+   *
+   * Falling back to the hostname is what produced `district.in` as a theatre
+   * name, which then collided every venue into one cache entry.
+   */
+  function theatreFromText(text) {
+    if (!text) return "";
+    var t = String(text).replace(/\s+/g, " ").trim();
+    var m = t.match(/\bat\s+(.+?)(?:\s*[|\u00b7]|$)/i);
+    var name = m ? m[1].trim() : "";
+    // A date-time prefix with no "at" still leaves a usable tail after the
+    // last comma-separated time; but without "at" we cannot tell the venue
+    // apart from the film, so require it.
+    name = name.replace(/[,\s]+$/, "");
+    if (!name || name.length < 3) return "";
+    if (/^(the\s+)?(cinema|theatre|theater|venue)$/i.test(name)) return "";
+    return name;
+  }
+
+  /** Text of the showtime pill the user has actually selected. */
+  function activePillText(root) {
+    var selectors = [
+      "[aria-selected='true']",
+      "[aria-current='true']",
+      "[data-active='true']",
+      "[data-selected='true']",
+      "[class*='active' i]",
+      "[class*='selected' i]"
+    ];
+    var best = "";
+    for (var i = 0; i < selectors.length; i++) {
+      var els = toArray(root.querySelectorAll(selectors[i]));
+      for (var j = 0; j < els.length; j++) {
+        var el = els[j];
+        // Only pills: small text, few children.
+        if (el.children && el.children.length > 4) continue;
+        var t = textOfEl(el).replace(/\s+/g, " ");
+        if (!t || t.length > 80) continue;
+        if (/\bSC\s*\d|\bAUDI/i.test(t)) return t;
+        if (!best && /\d{1,2}:\d{2}/.test(t)) best = t;
+      }
+    }
+    return best;
+  }
+
+  /** First text in the page that names a screen and a time together. */
+  function screenFromHeader() {
+    var m = (document.body ? textOfEl(document.body) : "").match(
+      /\b(SC|AUDI|SCREEN)\s*[-:#]?\s*(\d{1,2})(?:\s+[A-Z][A-Z0-9]{2,}[A-Z0-9]*)?/i
+    );
+    if (!m) return "";
+    return (m[1].toUpperCase() === "AUDI" ? "AUDI" : m[1].toUpperCase()) + " " + m[2];
+  }
+
   function meta() {
     var title =
       firstText([
@@ -929,42 +1326,65 @@
         "h2"
       ]) || (document.title || "").split("|")[0].trim();
 
-    var theatre = firstText([
-      "[data-testid='theatre-name']",
-      "[class*='theatreName']",
-      "[class*='theatre-name']",
-      "[class*='cinemaName']",
-      "[class*='venue']"
-    ]);
+    // District prints one subtitle line: "17 Dec, 11:10 AM at <venue>".
+    var subtitle = "";
+    var candidates = toArray(
+      document.querySelectorAll(
+        "h1 + *, h2 + *, [class*='sub' i], [class*='detail' i], [class*='info' i], [class*='venue' i], [class*='theatre' i], p, span, div"
+      )
+    );
+    for (var i = 0; i < candidates.length && i < 4000; i++) {
+      var el = candidates[i];
+      if (el.children && el.children.length > 3) continue;
+      var t = textOfEl(el).replace(/\s+/g, " ");
+      if (!t || t.length > 140) continue;
+      if (!/\bat\s+[A-Z]/i.test(t)) continue;
+      if (!/\d{1,2}:\d{2}|\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/i.test(t)) continue;
+      subtitle = t;
+      break;
+    }
 
-    var dateTime = firstText([
-      "[data-testid='show-time']",
-      "[class*='showTime']",
-      "[class*='show-time']",
-      "[class*='dateTime']",
-      "[class*='showtime']"
-    ]);
+    var theatre =
+      theatreFromText(subtitle) ||
+      firstText([
+        "[data-testid='theatre-name']",
+        "[class*='theatreName']",
+        "[class*='theatre-name']",
+        "[class*='cinemaName']",
+        "[class*='venueName']"
+      ]);
 
-    // Screen name: the active showtime pill usually prints it, or the pill's
-    // aria-label names the screen and time together.
-    var screen = firstText([
-      "[aria-selected='true'][class*='screen' i]",
-      "[data-active='true'][class*='show' i]",
-      "[class*='timePill'][class*='active']",
-      "[class*='showtime'][class*='active']",
-      "[class*='showtime'][class*='selected']"
-    ]);
+    var dateTime = "";
+    if (subtitle) {
+      var dt = subtitle.split(/\bat\s+/i)[0];
+      dateTime = dt.replace(/[,\s]+$/, "");
+    }
+    if (!dateTime) {
+      dateTime = firstText([
+        "[data-testid='show-time']",
+        "[class*='showTime']",
+        "[class*='show-time']",
+        "[class*='dateTime']"
+      ]);
+    }
+
+    var pill = activePillText(document) || screenFromHeader();
+    var screen = screenToken(pill);
 
     var parts = [];
-    if (dateTime) parts.push(dateTime);
-    if (theatre) parts.push("at " + theatre);
+    if (subtitle) parts.push(subtitle);
+    else {
+      if (dateTime) parts.push(dateTime);
+      if (theatre) parts.push("at " + theatre);
+    }
     if (!parts.length) parts.push(location.hostname.replace(/^www\./, ""));
 
     return {
       movieTitle: title || "Seat map",
       theatreInfo: parts.join(" "),
       theatre: theatre || "",
-      screen: screen || ""
+      screen: screen || "",
+      screenRaw: pill || ""
     };
   }
 
@@ -1168,7 +1588,11 @@
     if (screenAtBottom) ordered.reverse();
 
     ordered.forEach(function (r, idx) {
+      // Printed gutter label first (Z, J, I, ... AA), then the label the seat
+      // ids imply, then the row container's own attribute. A generated letter
+      // is the last resort, because it silently renames a row.
       var label =
+        (hasLayout ? labelFromGutter(r.items, scroller, r.seats) : null) ||
         labelFromSeats(r.seats) ||
         rowLabelFor(r.container) ||
         String.fromCharCode(65 + (idx % 26));
@@ -1177,8 +1601,13 @@
 
       r.items.forEach(function (item, seatIdx) {
         var el = item.el;
+        // The printed number is the seat's identity. Only a tile with no
+        // readable number falls back to its position in the row.
+        var printed = seatNumberText(el);
         var parsed = parseSeatNumber(el);
-        var number = parsed && parsed.number ? parsed.number : String(seatIdx + 1);
+        var number =
+          printed ||
+          (parsed && parsed.number ? String(parsed.number) : String(seatIdx + 1));
         seatsOut.push({
           id: label + "-" + number,
           label: String(number),
@@ -1228,6 +1657,7 @@
         sourceUrl: location.href,
         theatreName: info.theatre,
         screenLabel: info.screen,
+        screenText: info.screenRaw,
         tiers: Array.from(tierMap.values()),
         rows: outRows
       },

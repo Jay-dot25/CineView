@@ -124,18 +124,19 @@ export default function ViewerShell({
                   </button>
                 </div>
 
-                <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3 scrollbar-thin">
+                <div className="min-h-0 flex-1 overflow-auto px-1 py-3 scrollbar-thin">
                   <SeatMatrix
                     layout={layout}
                     selectedIds={selectedIds}
                     onToggle={onToggleSeat}
                     onHover={onHoverSeat}
                     compact
+                    tone="dark"
                   />
                 </div>
 
                 <div className="shrink-0 border-t border-ink-700 px-3 py-2">
-                  <Legend />
+                  <Legend tone="dark" />
                 </div>
               </>
             )}
@@ -166,7 +167,7 @@ export default function ViewerShell({
               />
             </div>
             <div className="shrink-0 border-t border-paper-400 bg-paper-50 px-3 py-2">
-              <Legend dark />
+              <Legend tone="light" />
             </div>
           </div>
         )}
@@ -231,22 +232,31 @@ function PaneButton({
   );
 }
 
-function Legend({ dark = false }: { dark?: boolean }) {
-  const items = [
-    { label: "Available", cls: "border-paper-400 bg-paper-100" },
-    { label: "Selected", cls: "border-crimson-600 bg-crimson-500" },
-    { label: "Occupied", cls: "border-paper-400/60 bg-paper-300" },
-  ];
+/**
+ * Legend.
+ *
+ * Each swatch is the real tile style from `SeatMatrix`, not an approximation,
+ * so the legend cannot drift away from the map it explains.
+ */
+function Legend({ tone }: { tone: "light" | "dark" }) {
+  const items =
+    tone === "dark"
+      ? [
+          { label: "Available", cls: "border-ink-500 bg-ink-700" },
+          { label: "Selected", cls: "border-crimson-400 bg-crimson-600" },
+          { label: "Occupied", cls: "border-ink-700 bg-ink-900" },
+        ]
+      : [
+          { label: "Available", cls: "border-paper-400 bg-paper-50" },
+          { label: "Selected", cls: "border-crimson-600 bg-crimson-500" },
+          { label: "Occupied", cls: "border-paper-400/70 bg-paper-300" },
+        ];
   return (
     <ul className="flex items-center justify-between gap-2">
       {items.map((it) => (
         <li key={it.label} className="flex items-center gap-1.5">
           <span className={`h-3 w-3 rounded-sm border ${it.cls}`} />
-          <span
-            className={`font-mono text-[9px] uppercase tracking-[0.1em] ${
-              dark ? "text-slate-500" : "text-slate-500"
-            }`}
-          >
+          <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-slate-500">
             {it.label}
           </span>
         </li>

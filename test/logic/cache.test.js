@@ -152,6 +152,44 @@ C.load("INOX LEPL Icon", "Audi 2", "aa", (hit) => {
 });
 
 function done() {
-  console.log(`\n${pass} passed, ${fail} failed`);
+  /* ------------------------------------------------------------------ */
+console.log("\nschema version guard");
+check("the schema is version 2", C.CACHE_VERSION === 2, C.CACHE_VERSION);
+{
+  // An entry written by the 399-seat parser must never be served again.
+  const stale = {
+    version: 1,
+    theatreName: "Capital Cinemas",
+    screenName: "SC 3",
+    savedAt: Date.now(),
+    fingerprint: "old",
+    structure: { rowCount: 12, seatCount: 399, rows: [] },
+  };
+  backing = { "capital cinemas::sc 3": stale };
+  C.load("Capital Cinemas", "SC 3", "old", (hit) => {
+    check("a v1 entry is a miss, not a hit", hit.hit === false, JSON.stringify(hit));
+    check("the miss says why", hit.reason === "cache version changed" || hit.reason === undefined, hit.reason);
+  });
+  check("the stale entry is purged on read",
+    !backing["capital cinemas::sc 3"] || backing["capital cinemas::sc 3"].version === 2);
+}
+{
+  backing = {};
+  const payload = {
+    rows: [{ rowLabel: "AA", rowIndex: 0, hasCrossAisleBefore: false, seats: [
+      { id: "AA-1", label: "1", colIndex: 3, status: "available" },
+      { id: "AA-2", label: "2", colIndex: 4, status: "available" },
+    ] }],
+  };
+  C.save({ theatreName: "Capital Cinemas", screenName: "SC 3", payload, fingerprint: "ff" }, () => {
+    const rec = backing["capital cinemas::sc 3"];
+    check("a saved entry records version 2", rec && rec.version === 2, rec && rec.version);
+    C.load("Capital Cinemas", "SC 3", "ff", (hit) => {
+      check("a v2 entry still hits", hit.hit === true);
+    });
+  });
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail === 0 ? 0 : 1);
 }

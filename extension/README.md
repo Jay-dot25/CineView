@@ -18,11 +18,13 @@ district.in seat layout                  /embed (Next.js route)
 | Guarantee | Where it is enforced |
 | --- | --- |
 | Nothing opens without a click | `content.js` has no auto-open path at all; `openOverlay` is reached only from the button and the popup |
-| Nothing is injected off the seat route | `SEAT_ROUTE` gate in `sync()`; `unmountButton()` on every route change |
+| Nothing is injected off the seat route | `routes.js` allowlist, checked by `sync()` and by the popup before it asks the tab to do anything; `unmountButton()` on every route change |
+| A supported tab that will not answer is explained, not dismissed | `popup.js` and `background.js` separate "no content script in this tab" (reload needed) from "this page is not supported" |
 | Route changes are noticed | `pushState` / `replaceState` wrappers, `popstate`, `hashchange`, plus a 700 ms path poll |
-| No phantom seat counts | container scoping from the screen caption, leaf-only candidates, 16 to 48px tile window, 8px centre dedupe |
+| No phantom seat counts | container scoping from the screen caption, leaf-only candidates, a seat-signal test (number, mark, border or fill), 16 to 48px tile window, 8px centre dedupe |
+| District's aisles survive | spacer cells are rejected before measuring, and columns come from the fixed cell grid, so a 2 cell aisle is two missing columns, not one |
 | No guessed seat status | `statusFor()` requires a disabled mark, a booked class/aria token, or a fill that differs from both reference fills |
-| A saved layout cannot go stale | cache entries carry a structural fingerprint; a mismatch is a miss |
+| A saved layout cannot go stale | cache entries carry a structural fingerprint and a schema version; a mismatch or an old version is a miss |
 
 ## Install (unpacked)
 
@@ -38,6 +40,22 @@ district.in seat layout                  /embed (Next.js route)
    popup can also open the viewer.
 
 Set the viewer origin in the popup (defaults to `http://localhost:3000/embed`).
+
+### Where the button appears
+
+| Page | Support |
+| --- | --- |
+| `https://district.in/.../seat-layout/...` | yes, the only District route that gets a button |
+| `http://localhost:3000/test/district-seatmap.html` | yes, the bundled test page |
+| `http://127.0.0.1:3000/test/district-seatmap.html` | yes, the same page by IP |
+| any other `district.in` page (film, theatre, listing) | no |
+| any other page | no |
+
+The rule lives in one file, `routes.js`, and the content script and the popup
+both call it, so they cannot disagree about a URL. A tab that was open before
+the extension loaded has no content script in it: the popup then says
+"Reload this tab once to connect CineView 3D" rather than pretending the page is
+unsupported.
 For a deployed viewer use e.g. `https://cineview.vercel.app/embed`, then add
 that origin to `host_permissions` and `web_accessible_resources` in
 `manifest.json`.
@@ -182,7 +200,14 @@ test/fixtures/district-seatmap.html   # the source copy
 
 Start the app, load the extension, open
 `http://localhost:3000/test/district-seatmap.html` and press **View in 3D**.
-It must be served over **http**: content scripts do not run on `file://`.
+It must be served over **http**: content scripts do not run on `file://`. Both
+`localhost:3000` and `127.0.0.1:3000` are allowed by `routes.js`.
+
+`test/logic/district-sc3.test.js` is the same idea in a different direction: it
+rebuilds the live SC 3 room cell by cell (12 rows, 271 seats, a 3 cell left wing,
+two 2 cell vertical aisles and a cross aisle between F and E) and asserts the
+exact row labels, seat numbers and column indices. If a spacer cell ever becomes
+a seat again, that test reports 399 and the aisle assertions fail.
 
 Clicking a seat on that page toggles it; clicking a seat in the 3D hall clicks
 the matching button back on the page, which is the round trip the `domKey`
@@ -193,6 +218,7 @@ mapping exists for.
 | File | Role |
 | ---- | ---- |
 | `manifest.json` | MV3 declaration: permissions, content scripts, popup, icons |
+| `routes.js` | The single URL allowlist (District seat-layout only, plus the local test page) |
 | `seatParser.js` | Scopes, filters and measures the grid into the payload above |
 | `layoutCache.js` | `chrome.storage.local` structure cache, hit/miss/merge |
 | `content.js` | Route watcher, the one button, the overlay, the selection mirror |

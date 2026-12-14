@@ -42,6 +42,11 @@ export default function CinemaEnvironment() {
   const halfW = layout.width / 2;
   const ceiling = layout.ceilingHeight;
   const showCeiling = mode !== "aerial";
+  // Aerial and Side are the two "look at the room" cameras: they need the rows,
+  // the risers and the empty wing walkways to be readable. Seat View is the
+  // opposite, where the darkness around the screen is the point, so the extra
+  // fill is only added there when the room would otherwise be unreadable.
+  const surveyMode = mode !== "firstPerson";
   const showNearWall = mode !== "side";
   const aisleRows = layout.aisleSlots;
 
@@ -74,8 +79,49 @@ export default function CinemaEnvironment() {
       {/* ---------------------------------------------------------------- */}
       {/* Global fill                                                     */}
       {/* ---------------------------------------------------------------- */}
-      <ambientLight intensity={0.2} color="#8fa6c8" />
-      <hemisphereLight intensity={0.18} color="#b9cdf0" groundColor="#0a0c11" />
+      <ambientLight
+        intensity={surveyMode ? 0.34 : 0.2}
+        color={surveyMode ? "#a3b4c9" : "#8fa6c8"}
+      />
+      <hemisphereLight
+        intensity={surveyMode ? 0.3 : 0.18}
+        color="#b9cdf0"
+        groundColor={surveyMode ? "#16181d" : "#0a0c11"}
+      />
+
+      {/* Warm architectural fill. Two broad, low-intensity sources over the
+          house floor: enough to separate a charcoal chair from the charcoal
+          tread it stands on, not enough to read as house lights up. */}
+      {surveyMode && (
+        <>
+          <pointLight
+            position={[0, ceiling * 0.82, layout.zMin + layout.depth * 0.32]}
+            color="#ffd9ab"
+            intensity={2.4}
+            distance={layout.depth * 1.1}
+            decay={2}
+          />
+          <pointLight
+            position={[0, ceiling * 0.82, layout.zMin + layout.depth * 0.72]}
+            color="#ffd2a0"
+            intensity={2.1}
+            distance={layout.depth * 1.1}
+            decay={2}
+          />
+          {/* Grazing side wash so the wing walkways and the riser nosings pick
+              up an edge instead of flattening into the floor. */}
+          {[-1, 1].map((side) => (
+            <pointLight
+              key={`wash-${side}`}
+              position={[side * (halfW - 0.6), ceiling * 0.5, layout.centerZ]}
+              color="#e9c49a"
+              intensity={1.6}
+              distance={layout.depth * 0.8}
+              decay={2}
+            />
+          ))}
+        </>
+      )}
 
       {/* ---------------------------------------------------------------- */}
       {/* Screen bounce, dominant light source                            */}
@@ -231,7 +277,7 @@ export default function CinemaEnvironment() {
                     <meshStandardMaterial
                       color="#ffd8a3"
                       emissive="#ffbe6b"
-                      emissiveIntensity={2.0}
+                      emissiveIntensity={surveyMode ? 2.5 : 2.0}
                       toneMapped={false}
                     />
                   </mesh>
@@ -239,8 +285,8 @@ export default function CinemaEnvironment() {
                     <pointLight
                       position={[side * -0.3, -0.05, 0]}
                       color="#ffc07a"
-                      intensity={1.4}
-                      distance={4.8}
+                      intensity={surveyMode ? 2.0 : 1.4}
+                      distance={surveyMode ? 6.4 : 4.8}
                       decay={2}
                     />
                   )}

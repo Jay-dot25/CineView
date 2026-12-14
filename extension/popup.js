@@ -10,6 +10,16 @@ const DEFAULTS = {
   viewerUrl: "http://localhost:3000/embed",
 };
 
+/**
+ * Which pages can host the viewer. The rules come from `routes.js`, the same
+ * file the content script uses, so the popup and the page cannot disagree.
+ */
+const ROUTES = window.CineViewRoutes;
+
+function urlSupported(raw) {
+  return ROUTES ? ROUTES.urlStringAllowed(raw) : false;
+}
+
 const viewerEl = document.getElementById("viewer");
 const openEl = document.getElementById("open");
 const statusEl = document.getElementById("status");
@@ -42,17 +52,50 @@ viewerEl.addEventListener("change", () => {
   syncLegalLinks(url);
 });
 
-openEl.addEventListener("click", () => {
+/**
+ * Validate the tab before asking the service worker to relay anything, so the
+ * user gets the reason immediately instead of a round trip that fails.
+ */
+function handleOpen() {
   statusEl.textContent = "";
-  chrome.runtime.sendMessage({ type: "CINEVIEW_OPEN_TAB_OVERLAY" }, (res) => {
-    if (chrome.runtime.lastError || !res || !res.ok) {
-      statusEl.textContent =
-        (res && res.error) || "Open a seat-layout page first.";
+  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    const tab = tabs && tabs[0];
+    const url = (tab && tab.url) || "";
+
+    if (!url || !urlSupported(url)) {
+      statusEl.textContent = /district\.in/i.test(url)
+        ? "Open a seat-layout page on district.in first."
+        : "Open a seat-layout page, or the local test page, first.";
       return;
     }
-    window.close();
+
+    chrome.runtime.sendMessage({ type: "CINEVIEW_OPEN_TAB_OVERLAY" }, (res) => {
+      const runtimeFailed = Boolean(chrome.runtime.lastError);
+
+      if (!runtimeFailed && res && res.ok) {
+        window.close();
+        return;
+      }
+
+      // The URL is supported but nothing answered. That is the classic "the tab
+      // was open before the extension loaded" case: the content script is not
+      // in the page, and only a reload will put it there.
+      if (!runtimeFailed && res && res.error === "no receiving end") {
+        statusEl.textContent = "Reload this tab once to connect CineView 3D";
+        return;
+      }
+
+      if (runtimeFailed) {
+        statusEl.textContent = "Reload this tab once to connect CineView 3D";
+        return;
+      }
+
+      statusEl.textContent = (res && res.error) || "Could not open the 3D view.";
+    });
   });
-});
+}
+
+openEl.addEventListener("click", handleOpen);
 
 /* ------------------------------------------------------------------ */
 /* Saved screens                                                       */

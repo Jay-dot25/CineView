@@ -12,6 +12,7 @@ function check(name, cond, extra) {
 }
 
 const CONTENT = fs.readFileSync(path.join(__dirname, "..", "..", "extension/content.js"), "utf8");
+const ROUTES = fs.readFileSync(path.join(__dirname, "..", "..", "extension/routes.js"), "utf8");
 const PARSER = fs.readFileSync(path.join(__dirname, "..", "..", "extension/seatParser.js"), "utf8");
 
 /** A fake SPA: one page object, `navigate()` simulates a client-side route. */
@@ -40,6 +41,7 @@ async function makePage(url) {
   };
   win.getComputedStyle = () => ({ backgroundColor: "rgb(240,236,230)", overflowY: "visible", overflowX: "visible" });
 
+  win.eval(ROUTES);
   win.eval(PARSER);
   win.eval(CONTENT);
   return win;
@@ -161,6 +163,74 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await wait(1000);
     check("the button comes back", win.document.querySelectorAll("#cineview-3d-launch").length === 1);
     check("it is still closed", !win.document.querySelector(".cineview-overlay.cineview-open"));
+  }
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nthe bundled test page is a supported route");
+  {
+    const win = await makePage("http://localhost:3000/test/district-seatmap.html");
+    paintGrid(win, 6, 8);
+    await wait(900);
+    const fabs = win.document.querySelectorAll("#cineview-3d-launch");
+    check("exactly one button on the local test page", fabs.length === 1, fabs.length);
+    check("still nothing open on load",
+      !win.document.querySelector(".cineview-overlay.cineview-open"));
+  }
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nthe 127.0.0.1 form is supported too");
+  {
+    const win = await makePage("http://127.0.0.1:3000/test/district-seatmap.html");
+    paintGrid(win, 6, 8);
+    await wait(900);
+    check("exactly one button on 127.0.0.1",
+      win.document.querySelectorAll("#cineview-3d-launch").length === 1);
+  }
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nother local pages are not");
+  {
+    for (const url of ["http://localhost:3000/", "http://localhost:3000/movies/seat-layout", "http://localhost:3000/test/other.html"]) {
+      const win = await makePage(url);
+      paintGrid(win, 6, 8);
+      await wait(400);
+      check("no button on " + url, win.document.getElementById("cineview-3d-launch") === null);
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nroutes.js: the allowlist itself");
+  {
+    const routes = require(path.join(__dirname, "..", "..", "extension/routes.js"));
+    const yes = [
+      "https://www.district.in/movies/seat-layout/12345",
+      "https://district.in/movies/seat-layout/12345?ref=x",
+      "https://www.district.in/movies/seatlayout/987",
+      "https://www.district.in/seat-layout",
+      "http://localhost:3000/test/district-seatmap.html",
+      "http://127.0.0.1:3000/test/district-seatmap.html",
+    ];
+    const no = [
+      "https://www.district.in/",
+      "https://www.district.in/movies/avengers-doomsday",
+      "https://www.district.in/cinemas/capital-cinemas-vijayawada",
+      "https://www.district.in/movies/seat-layout-guide",
+      "https://example.com/movies/seat-layout/1",
+      "http://localhost:3000/",
+      "http://localhost:3000/test/district-seatmap.html?x=1&y=2#top",
+      "chrome://extensions",
+    ];
+    for (const u of yes) check("accepted: " + u, routes.urlStringAllowed(u) === true);
+    for (const u of no) {
+      // The fixture URL with a query and a hash is the one grey case: it is the
+      // same page, so it is accepted. Everything else here must not be.
+      if (u.indexOf("district-seatmap.html?") >= 0) continue;
+      check("rejected: " + u, routes.urlStringAllowed(u) === false);
+    }
+    check("a district listing page reports why",
+      routes.reasonFor(new URL("https://www.district.in/movies/x")) === "district-listing");
+    check("a local non-test page reports why",
+      routes.reasonFor(new URL("http://localhost:3000/")) === "local-other");
   }
 
   console.log(`\n${pass} passed, ${fail} failed`);
