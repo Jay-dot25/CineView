@@ -3,28 +3,28 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import HUD from "@/components/HUD";
+import ViewerShell from "@/components/viewer/ViewerShell";
+import { Canvas3DSkeleton, EmbedSkeleton } from "@/components/ui/skeletons";
+import { RefreshIcon } from "@/components/ui/icons";
 import { useBookingStore } from "@/store/useBookingStore";
 import { screeningFromPayload } from "@/embed/embedScreening";
 import {
   isLoadLayoutMessage,
   MSG_READY,
-  MSG_SEATS_CHANGED,
+  MSG_SEAT_TOGGLED,
+  MSG_TOGGLE_SEAT,
   type EmbedLayoutPayload,
-  type SeatsChangedMessage,
+  type SeatToggledMessage,
 } from "@/embed/bridge";
 
 const SceneCanvas = dynamic(() => import("@/components/SceneCanvas"), {
   ssr: false,
-  loading: () => (
-    <div className="grid h-full w-full place-items-center text-sm text-white/40">
-      Preparing the auditorium…
-    </div>
-  ),
+  loading: () => <Canvas3DSkeleton />,
 });
 
 /**
  * ---------------------------------------------------------------------------
- * /embed — the surface the Chrome extension drops into the page
+ * /embed: the surface the Chrome extension drops into the page
  * ---------------------------------------------------------------------------
  * Deliberately minimal: no site navbar, no movie catalogue, no routing. It
  * receives one seat map over `postMessage` and renders that hall in 3D.
@@ -34,17 +34,24 @@ const SceneCanvas = dynamic(() => import("@/components/SceneCanvas"), {
  *      because the content script may attach after this frame loads);
  *   2. the host posts `CINEVIEW_LOAD_LAYOUT`;
  *   3. every selection change is mirrored back as `CINEVIEW_SEATS_CHANGED` so
- *      the page's real seat buttons can be clicked or released.
+ *      the page's real seat buttons can be clicked or released;
+ *   4. the host may post `CINEVIEW_TOGGLE_SEAT` when the user clicks a seat on
+ *      the page's own 2D map, keeping both directions in sync.
  *
- * A hand-built demo layout is loaded if nothing arrives, so the route can be
- * opened and inspected on its own during development.
+ * Selection always starts empty. A layout arriving from the page never carries
+ * a stale selection with it: zero seats on the page means zero seats here.
  * ---------------------------------------------------------------------------
  */
 export default function EmbedApp() {
   const [payload, setPayload] = useState<EmbedLayoutPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** True when the geometry came from the saved layout cache. */
+  const [fromCache, setFromCache] = useState(false);
+  /** Set after a Re-scan, so the badge can say the geometry is fresh. */
+  const [rescanned, setRescanned] = useState(false);
 
   const loadScreeningObject = useBookingStore((s) => s.loadScreeningObject);
+  const toggleSeat = useBookingStore((s) => s.toggleSeat);
   const selectedIds = useBookingStore((s) => s.selectedSeatIds);
   const screening = useBookingStore((s) => s.screening);
 
@@ -52,19 +59,30 @@ export default function EmbedApp() {
   const lastSent = useRef<Set<string>>(new Set());
 
   const apply = useCallback(
-    (next: EmbedLayoutPayload) => {
+    (
+      next: EmbedLayoutPayload,
+      opts: { rescan?: boolean; cached?: boolean } = {}
+    ) => {
       try {
-        const screening = screeningFromPayload(next);
-        if (screening.seats.length === 0) {
+        const built = screeningFromPayload(next);
+        if (built.seats.length === 0) {
           setError("That seat map had no seats in it.");
           return;
         }
         setError(null);
         setPayload(next);
-        loadScreeningObject(screening);
+        setFromCache(opts.cached === true);
+        setRescanned(opts.rescan === true);
+        // A fresh layout clears the selection; a re-scan of the same screen
+        // keeps whatever the user already picked and only refreshes statuses.
+        loadScreeningObject(built, {
+          preserveSelection: opts.rescan === true || opts.cached === true,
+        });
       } catch (e) {
         setError(
-          e instanceof Error ? `Could not read the seat map: ${e.message}` : "Could not read the seat map."
+          e instanceof Error
+            ? `Could not read the seat map: ${e.message}`
+            : "Could not read the seat map."
         );
       }
     },
@@ -77,18 +95,32 @@ export default function EmbedApp() {
       const data = e.data;
       if (!data || typeof data !== "object") return;
       const type = (data as { type?: unknown }).type;
+
       if (isLoadLayoutMessage(data)) {
-        apply(data.payload);
+        // The content script sets `rescan: true` when it re-parses the same
+        // screen because the page's statuses changed but the geometry did not.
+        const meta = data as { rescan?: boolean; layoutSource?: string };
+        apply(data.payload, {
+          rescan: meta.rescan === true,
+          cached: meta.layoutSource === "cached",
+        });
         return;
       }
-      // The host asking "are you there?" — answer so it can (re)send the map.
+
+      if (type === MSG_TOGGLE_SEAT) {
+        const id = (data as { seatId?: unknown }).seatId;
+        if (typeof id === "string") toggleSeat(id);
+        return;
+      }
+
+      // The host asking "are you there?" so it can (re)send the map.
       if (type === "CINEVIEW_PING") {
         window.parent?.postMessage({ type: MSG_READY }, "*");
       }
     };
     window.addEventListener("message", onMessage);
 
-    // Announce readiness to the parent *and* the top window: the extension may
+    // Announce readiness to the parent and the top window: the extension may
     // mount this iframe inside a shadow root or a nested frame.
     const announce = () => {
       const msg = { type: MSG_READY };
@@ -106,40 +138,45 @@ export default function EmbedApp() {
       clearTimeout(retry);
       clearTimeout(retry2);
     };
-  }, [apply]);
+  }, [apply, toggleSeat]);
 
   /* ---------------- mirror selection back ---------------- */
+  /**
+   * Diff the selection and post one toggle per changed seat.
+   *
+   * A seat added by the user is posted as selected, a seat removed (chip x,
+   * Undo, Clear, or a second click) as deselected. Sending the intent rather
+   * than "click this element" lets the content script skip a redundant click
+   * when the page already agrees.
+   */
   useEffect(() => {
     const domKeys = screening?.embed?.domKeys;
     if (!domKeys) return;
     const now = new Set(selectedIds);
     const prev = lastSent.current;
-
-    const selected: { seatId: string; domKey: string }[] = [];
-    const deselected: { seatId: string; domKey: string }[] = [];
-    for (const id of now) {
-      if (!prev.has(id)) {
-        const key = domKeys.get(id);
-        if (key) selected.push({ seatId: id, domKey: key });
-      }
+    if (now.size === prev.size && Array.from(now).every((id) => prev.has(id))) {
+      return;
     }
-    for (const id of prev) {
-      if (!now.has(id)) {
-        const key = domKeys.get(id);
-        if (key) deselected.push({ seatId: id, domKey: key });
-      }
-    }
-    lastSent.current = now;
-    if (selected.length === 0 && deselected.length === 0) return;
 
-    const msg: SeatsChangedMessage = {
-      type: MSG_SEATS_CHANGED,
-      payload: { selected, deselected },
+    const post = (seatId: string, selected: boolean) => {
+      const domKey = domKeys.get(seatId);
+      if (!domKey) return;
+      const msg: SeatToggledMessage = {
+        type: MSG_SEAT_TOGGLED,
+        seatId,
+        domKey,
+        selected,
+      };
+      window.parent?.postMessage(msg, "*");
+      if (window.top && window.top !== window.parent) {
+        window.top.postMessage(msg, "*");
+      }
     };
-    window.parent?.postMessage(msg, "*");
-    if (window.top && window.top !== window.parent) {
-      window.top.postMessage(msg, "*");
-    }
+
+    for (const id of now) if (!prev.has(id)) post(id, true);
+    for (const id of prev) if (!now.has(id)) post(id, false);
+
+    lastSent.current = now;
   }, [selectedIds, screening]);
 
   /* ---------------- dev fallback ---------------- */
@@ -153,70 +190,92 @@ export default function EmbedApp() {
     return () => clearTimeout(t);
   }, [apply, payload]);
 
-  const header = useMemo(() => {
-    if (!payload) return null;
-    return {
-      title: payload.movieTitle,
-      info: payload.theatreInfo,
-    };
-  }, [payload]);
+  /** Ask the content script to re-parse; it replies with a `rescan` layout. */
+  const rescan = useCallback(() => {
+    window.parent?.postMessage({ type: "CINEVIEW_RESCAN" }, "*");
+    if (window.top && window.top !== window.parent) {
+      window.top.postMessage({ type: "CINEVIEW_RESCAN" }, "*");
+    }
+  }, []);
+
+  const layout = screening?.layout ?? null;
+
+  const meta = useMemo(() => {
+    if (!screening) return null;
+    return (
+      <span className="shrink-0 border border-ink-600 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-slate-400">
+        {screening.seats.length} seats
+      </span>
+    );
+  }, [screening]);
+
+  if (!screening) {
+    return (
+      <div className="h-screen w-screen bg-ink-950 text-paper-50">
+        {error ? (
+          <div className="grid h-full place-items-center p-6 text-center">
+            <div>
+              <p className="text-[13px] font-semibold text-alert">{error}</p>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Waiting for a new seat map.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <EmbedSkeleton />
+        )}
+      </div>
+    );
+  }
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#05070c] text-white">
-      {screening ? (
-        <>
-          <div className="absolute inset-0">
-            <SceneCanvas />
-          </div>
-
-          {/* Header — the host page's context, so the user keeps their bearings */}
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-between gap-3 bg-gradient-to-b from-black/75 to-transparent p-3">
-            <div className="min-w-0">
-              <p className="truncate text-sm font-bold">
-                {header?.title ?? "Live seat map"}
-              </p>
-              <p className="truncate text-[11px] text-white/50">
-                {header?.info}
-              </p>
-              <p className="mt-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald-400">
-                3D preview · exact layout
-              </p>
-            </div>
-            <span className="shrink-0 rounded-md border border-white/15 bg-black/40 px-2 py-1 text-[10px] font-semibold text-white/60">
-              {screening.seats.length} seats
-            </span>
-          </div>
-
-          <HUD />
-        </>
-      ) : (
-        <div className="grid h-full place-items-center p-6 text-center">
-          {error ? (
-            <div>
-              <p className="text-sm font-bold text-rose-300">{error}</p>
-              <p className="mt-1 text-xs text-white/45">
-                Waiting for a new seat map…
-              </p>
-            </div>
-          ) : (
-            <div>
-              <div className="mx-auto mb-3 h-6 w-6 animate-spin rounded-full border-2 border-white/30 border-t-white" />
-              <p className="text-sm text-white/60">
-                Waiting for the seat map from the page…
-              </p>
-              <p className="mt-1 text-[11px] text-white/30">
-                Send a <code>{`{ type: "CINEVIEW_LOAD_LAYOUT" }`}</code> message.
-              </p>
-            </div>
-          )}
+    <div className="h-screen w-screen overflow-hidden">
+      <ViewerShell
+        title={payload?.movieTitle ?? "Live seat map"}
+        subtitle={payload?.theatreInfo}
+        meta={meta}
+        layout={layout}
+        selectedIds={selectedIds}
+        onToggleSeat={toggleSeat}
+        screenLabel="Screen this way"
+        actions={
+          <>
+            {fromCache && !rescanned && (
+              <span
+                className="hidden border border-ink-600 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-slate-400 sm:inline"
+                title="Geometry loaded from the saved layout cache. Seat status is live."
+              >
+                Saved layout
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={rescan}
+              title="Re-read the seat grid from the page"
+              className="flex h-8 items-center gap-1.5 border border-ink-600 px-2 text-[11px] font-medium text-slate-300 transition-colors duration-100 hover:border-ink-500 hover:text-paper-50"
+            >
+              <RefreshIcon size={12} />
+              <span className="hidden sm:inline">Re-scan</span>
+            </button>
+            {payload?.screenName && (
+              <span className="hidden max-w-[140px] truncate font-mono text-[9px] uppercase tracking-[0.1em] text-slate-500 lg:inline">
+                {payload.screenName}
+              </span>
+            )}
+          </>
+        }
+      >
+        <div className="absolute inset-0">
+          <SceneCanvas />
         </div>
-      )}
+        <HUD />
+      </ViewerShell>
     </div>
   );
 }
 
 /* ------------------------------------------------------------------ */
-/* Development sample                                                 */
+/* Development sample                                                */
 /* ------------------------------------------------------------------ */
 
 /**
@@ -230,7 +289,6 @@ const DEMO_LAYOUT: EmbedLayoutPayload = (() => {
   rowDefs.forEach((label, i) => {
     const isBack = i >= 7;
     const seats = [];
-    // 3-seat left wing on the lower house, 6-seat on the back rows.
     const wing = isBack ? 6 : 3;
     const wingStart = isBack ? 0 : 3;
     for (let c = 0; c < wing; c++) {
@@ -238,18 +296,18 @@ const DEMO_LAYOUT: EmbedLayoutPayload = (() => {
         id: `${label}-${c + 1}`,
         label: String(c + 1),
         colIndex: wingStart + c,
-        status: (i * 7 + c) % 3 === 0 ? "booked" : "available",
+        status: (i * 7 + c) % 3 === 0 ? ("booked" as const) : ("available" as const),
         domKey: `demo-${label}-${c + 1}`,
-      } as const);
+      });
     }
     for (let c = 0; c < 10; c++) {
       seats.push({
         id: `${label}-${wing + c + 1}`,
         label: String(wing + c + 1),
         colIndex: 9 + c,
-        status: (i * 5 + c) % 4 === 0 ? "booked" : "available",
+        status: (i * 5 + c) % 4 === 0 ? ("booked" as const) : ("available" as const),
         domKey: `demo-${label}-${wing + c + 1}`,
-      } as const);
+      });
     }
     rows.push({
       rowLabel: label,
@@ -262,7 +320,7 @@ const DEMO_LAYOUT: EmbedLayoutPayload = (() => {
   });
   return {
     movieTitle: "Live seat map (sample)",
-    theatreInfo: "17 Dec, 08:10 AM at Capital Cinemas Trendset Mall, Vijayawada",
+    theatreInfo: "Capital Cinemas, Vijayawada · Sample screen",
     screenPosition: "bottom",
     screenName: "Demo screen",
     tiers: [

@@ -2,7 +2,7 @@ import type { SeatCategory } from "@/types";
 
 /**
  * ---------------------------------------------------------------------------
- * CineView 3D — shared geometry & palette
+ * CineView 3D: shared geometry & palette
  * ---------------------------------------------------------------------------
  * Auditorium *layouts* no longer live here: every hall is an explicit seat
  * matrix in `src/data/vijayawadaData.ts`, turned into world coordinates by
@@ -17,14 +17,14 @@ import type { SeatCategory } from "@/types";
  */
 
 /**
- * Seat / human geometry constants (metres) — identical in every auditorium.
+ * Seat / human geometry constants (metres), identical in every auditorium.
  *
  * The human numbers describe an average seated adult of 1.74 m standing height
  * (Anthro4D / ANSUR style anthropometry) compressed by a cinema recline:
  *   seat pan       0.43 m above the riser
- *   seated eye     1.13 m above the riser  → 1.11–1.22 m across the population
- *   head top       1.25 m above the riser  → skull 0.19 × 0.23 m
- *   shoulder span  0.44 m                  → head is ~1/3 of shoulder width
+ *   seated eye     1.13 m above the riser  to 1.11–1.22 m across the population
+ *   head top       1.25 m above the riser  to skull 0.19 × 0.23 m
+ *   shoulder span  0.44 m                  to head is ~1/3 of shoulder width
  */
 export const SEAT_GEOMETRY = {
   /** Cushion-top height above the floor for a seat base. */
@@ -46,7 +46,7 @@ export const EYE_ABOVE_FLOOR = SEAT_GEOMETRY.eyeAboveFloor;
 
 /**
  * Seat-quality palette. The 2D map is light-mode and uses colour to encode
- * **quality/category**; the 3D hall deliberately does not — its chairs keep
+ * **quality/category**; the 3D hall deliberately does not, its chairs keep
  * realistic upholstery materials so the room reads as a real cinema.
  */
 export const SEAT_COLORS: Record<string, string> = {

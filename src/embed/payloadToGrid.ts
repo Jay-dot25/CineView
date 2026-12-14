@@ -11,7 +11,7 @@ import type { EmbedLayoutPayload, EmbedRow } from "./bridge";
 
 /**
  * ---------------------------------------------------------------------------
- * scraped payload → AuditoriumGrid
+ * scraped payload to AuditoriumGrid
  * ---------------------------------------------------------------------------
  * This is the only place the extension touches geometry. It converts the
  * payload into the very same `AuditoriumGrid` the built-in Vijayawada screens
@@ -19,10 +19,10 @@ import type { EmbedLayoutPayload, EmbedRow } from "./bridge";
  * map with no special-casing anywhere downstream.
  *
  * Two things need care:
- *   • `colIndex` gaps must survive — they *are* the aisles, so the grid's
+ *   • `colIndex` gaps must survive, they *are* the aisles, so the grid's
  *     column count is the maximum column seen, not `seats.length`.
- *   • rows arrive front→back (`rowIndex` 0 is nearest the screen), while
- *     `AuditoriumGrid` is authored **back→front** the way a booking page prints
+ *   • rows arrive front to back (`rowIndex` 0 is nearest the screen), while
+ *     `AuditoriumGrid` is authored **back to front** the way a booking page prints
  *     it. We therefore reverse on the way in and declare `rowOrder`.
  * ---------------------------------------------------------------------------
  */
@@ -34,7 +34,7 @@ function categoryFor(name: string, price: number): SeatCategory {
   if (/gold|premium|vip|lux|prime|club|infinity/.test(n)) return "Premium";
   if (/exec|silver|classic|balcony/.test(n)) return "Executive";
   if (/normal|regular|standard|value|economy|base/.test(n)) return "Normal";
-  // No recognisable word — infer from relative price.
+  // No recognisable word, infer from relative price.
   if (price >= 400) return "Recliner";
   if (price >= 280) return "Premium";
   if (price >= 180) return "Executive";
@@ -127,7 +127,7 @@ export function payloadToGrid(payload: EmbedLayoutPayload): ConvertedLayout {
   const extras: ConvertedLayout["extras"] = new Map();
   const statuses: ConvertedLayout["statuses"] = new Map();
 
-  // Physical order is front→back; author back→front like a printed map.
+  // Physical order is front to back; author back to front like a printed map.
   const ordered = [...payload.rows].sort((a, b) => b.rowIndex - a.rowIndex);
 
   const rows: GridRowEntry[] = [];
@@ -171,8 +171,8 @@ export function payloadToGrid(payload: EmbedLayoutPayload): ConvertedLayout {
     };
     rows.push(gridRow);
 
-    // `hasCrossAisleBefore` means the walkway sits *in front of* this row — i.e.
-    // closer to the screen. We are authoring back→front, so it is emitted
+    // `hasCrossAisleBefore` means the walkway sits *in front of* this row, i.e.
+    // closer to the screen. We are authoring back to front, so it is emitted
     // immediately after the row it precedes.
     if (row.hasCrossAisleBefore) {
       rows.push({ kind: "aisle", label: `aisle-${row.rowLabel}` });
@@ -220,13 +220,13 @@ export function payloadToGrid(payload: EmbedLayoutPayload): ConvertedLayout {
 }
 
 /* ------------------------------------------------------------------ */
-/* Payload ⇄ seat list helpers                                         */
+/* Payload to seat list helpers                                        */
 /* ------------------------------------------------------------------ */
 
 /**
  * The scrape reports only `available | booked | selected`, while the engine's
  * `SeatStatus` additionally has `locked` (a transient server hold). A seat the
- * user already picked on the page is *selected*, which the UI treats as ours —
+ * user already picked on the page is *selected*, which the UI treats as ours , 
  * we surface it as available and pre-select it in our own store.
  */
 export function initialStatus(

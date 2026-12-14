@@ -4,6 +4,14 @@ import { useMemo } from "react";
 import { useBookingStore, selectionSummary } from "@/store/useBookingStore";
 import { CURRENCY } from "@/data/vijayawadaData";
 import type { CameraMode, RecommendMode, Seat } from "@/types";
+import {
+  CloseIcon,
+  PauseIcon,
+  PlayIcon,
+  SoundOffIcon,
+  SoundOnIcon,
+  UndoIcon,
+} from "@/components/ui/icons";
 
 const MODES: { id: CameraMode; label: string }[] = [
   { id: "aerial", label: "Aerial" },
@@ -15,17 +23,17 @@ const PREFERENCES: { id: RecommendMode; label: string; hint: string }[] = [
   {
     id: "bestOverall",
     label: "Best Overall",
-    hint: "THX sweet-spot composite score",
+    hint: "Composite sightline, angle and acoustics score",
   },
   {
     id: "adjacentPair",
     label: "2 Together",
-    hint: "Best adjacent pair, no aisle split",
+    hint: "Best adjacent pair with no aisle split",
   },
   {
     id: "immersion",
     label: "Max Immersion",
-    hint: "Widest FOV without neck strain",
+    hint: "Widest field of view without neck strain",
   },
   {
     id: "aisleAccess",
@@ -34,35 +42,33 @@ const PREFERENCES: { id: RecommendMode; label: string; hint: string }[] = [
   },
 ];
 
+/* Score colour: three matte steps, no neon, no rainbow. */
 function scoreColor(score: number) {
-  if (score >= 80) return "#22c55e";
-  if (score >= 60) return "#84cc16";
-  if (score >= 40) return "#f59e0b";
-  return "#ef4444";
+  if (score >= 80) return "#4F7D5C";
+  if (score >= 60) return "#6E8A5F";
+  if (score >= 40) return "#9A7B3F";
+  return "#A4544C";
 }
 
 function ScoreBar({ seat }: { seat: Seat }) {
   return (
     <div className="mt-2">
       <div className="flex items-baseline justify-between">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-white/40">
-          Seat Quality
+        <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-slate-500">
+          Seat quality
         </span>
         <span
-          className="text-sm font-black"
+          className="font-mono text-[12px] font-semibold tabular-nums"
           style={{ color: scoreColor(seat.score) }}
         >
           {seat.score}
-          <span className="text-[10px] font-medium text-white/30">/100</span>
+          <span className="text-[9px] font-normal text-slate-500">/100</span>
         </span>
       </div>
-      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/10">
+      <div className="mt-1 h-1 bg-ink-700">
         <div
-          className="h-full rounded-full transition-all"
-          style={{
-            width: `${seat.score}%`,
-            background: scoreColor(seat.score),
-          }}
+          className="h-full transition-[width] duration-150"
+          style={{ width: `${seat.score}%`, background: scoreColor(seat.score) }}
         />
       </div>
     </div>
@@ -76,6 +82,10 @@ export default function HUD() {
   const selectedIds = useBookingStore((s) => s.selectedSeatIds);
   const focusedId = useBookingStore((s) => s.focusedSeatId);
   const setFocusedSeat = useBookingStore((s) => s.setFocusedSeat);
+  const deselectSeat = useBookingStore((s) => s.deselectSeat);
+  const undoLast = useBookingStore((s) => s.undoLast);
+  const clearSelection = useBookingStore((s) => s.clearSelection);
+  const canUndo = useBookingStore((s) => s.toggleHistory.length > 0);
   const recommendMode = useBookingStore((s) => s.recommendMode);
   const setRecommendMode = useBookingStore((s) => s.setRecommendMode);
   const recommend = useBookingStore((s) => s.recommend);
@@ -98,18 +108,19 @@ export default function HUD() {
 
   return (
     <>
-      {/* ---------------- Top-left: mode + recommendation ---------------- */}
-      <div className="pointer-events-none absolute left-3 top-20 z-10 w-60 sm:left-4 sm:top-20">
-        <div className="pointer-events-auto rounded-xl border border-white/10 bg-black/55 p-2 backdrop-blur">
-          <div className="flex gap-1">
+      {/* ---------------- Top-left controls: camera + recommendation -------- */}
+      <div className="pointer-events-none absolute left-2 top-2 z-10 w-[232px] max-w-[calc(100%-1rem)] sm:left-3 sm:top-3">
+        <div className="pointer-events-auto rounded-md border border-ink-700 bg-ink-900/95">
+          <div className="flex border-b border-ink-700">
             {MODES.map((m) => (
               <button
                 key={m.id}
                 onClick={() => setMode(m.id)}
-                className={`flex-1 rounded-md px-2 py-1.5 text-[11px] font-semibold transition ${
+                aria-pressed={mode === m.id}
+                className={`flex-1 px-1.5 py-2 text-[11px] font-medium transition-colors duration-100 ${
                   mode === m.id
-                    ? "bg-white text-black"
-                    : "text-white/60 hover:bg-white/10 hover:text-white"
+                    ? "bg-ink-700 text-paper-50"
+                    : "text-slate-400 hover:text-paper-50"
                 }`}
               >
                 {m.label}
@@ -117,8 +128,8 @@ export default function HUD() {
             ))}
           </div>
 
-          <div className="mt-2 border-t border-white/10 pt-2">
-            <p className="px-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-white/35">
+          <div className="p-2">
+            <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-slate-500">
               Recommend by
             </p>
             <div className="mt-1 grid grid-cols-2 gap-1">
@@ -126,13 +137,12 @@ export default function HUD() {
                 <button
                   key={p.id}
                   title={p.hint}
-                  onClick={() => {
-                    setRecommendMode(p.id);
-                  }}
-                  className={`rounded-md px-1.5 py-1 text-[10px] font-semibold transition ${
+                  onClick={() => setRecommendMode(p.id)}
+                  aria-pressed={recommendMode === p.id}
+                  className={`rounded-sm border px-1 py-1.5 text-[10px] font-medium transition-colors duration-100 ${
                     recommendMode === p.id
-                      ? "bg-[var(--brand)] text-white"
-                      : "bg-white/5 text-white/55 hover:bg-white/10 hover:text-white"
+                      ? "border-crimson-600 bg-crimson-700/40 text-paper-50"
+                      : "border-ink-600 text-slate-400 hover:border-ink-500 hover:text-paper-50"
                   }`}
                 >
                   {p.label}
@@ -141,28 +151,28 @@ export default function HUD() {
             </div>
             <button
               onClick={recommend}
-              className="mt-1.5 w-full rounded-md bg-emerald-500/90 px-2 py-1.5 text-[11px] font-bold text-black transition hover:bg-emerald-400"
+              className="mt-1.5 w-full rounded-sm bg-crimson-600 px-2 py-2 text-[11px] font-semibold text-paper-50 transition-colors duration-100 hover:bg-crimson-500"
             >
-              Suggest seats in 3D
+              Suggest seats
             </button>
             {recommendation && (
-              <p className="mt-1.5 px-1 text-[10px] leading-snug text-emerald-300">
+              <p className="mt-1.5 text-[10px] leading-snug text-slate-400">
                 {recommendation.reason}
               </p>
             )}
           </div>
 
           {focusedSeat && (
-            <div className="mt-2 rounded-lg border border-white/10 bg-white/[0.04] p-2">
-              <div className="flex items-baseline justify-between">
-                <p className="text-xs font-bold text-white">
+            <div className="border-t border-ink-700 p-2">
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="truncate text-[11px] font-semibold text-paper-50">
                   Row {focusedSeat.row} · Seat {focusedSeat.number}
                 </p>
-                <span className="text-[10px] text-white/40">
+                <span className="shrink-0 font-mono text-[9px] uppercase tracking-wide text-slate-500">
                   {focusedSeat.tierLabel}
                 </span>
               </div>
-              <p className="text-[10px] text-white/45">
+              <p className="text-[10px] text-slate-400">
                 {focusedSeat.category} · {CURRENCY}
                 {focusedSeat.price}
               </p>
@@ -170,7 +180,7 @@ export default function HUD() {
               {focusedSeat.id !== focusedId && (
                 <button
                   onClick={() => setFocusedSeat(focusedSeat.id)}
-                  className="mt-1.5 text-[10px] font-semibold text-[var(--brand)] hover:underline"
+                  className="mt-1.5 text-[10px] font-medium text-crimson-300 hover:text-crimson-200"
                 >
                   Look from this seat
                 </button>
@@ -180,105 +190,112 @@ export default function HUD() {
         </div>
       </div>
 
-      {/* ---------------- Bottom bar: trailer + checkout ---------------- */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-black/80 via-black/45 to-transparent px-3 pb-3 pt-10 sm:px-4">
-        <div className="pointer-events-auto mx-auto flex max-w-5xl flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/60 p-2.5 backdrop-blur">
-          {/* trailer */}
-          <div className="flex items-center gap-1.5">
+      {/* ---------------- Bottom: selection + checkout ---------------------- */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-2 pb-2 sm:px-3 sm:pb-3">
+        <div className="pointer-events-auto mx-auto max-w-4xl rounded-md border border-ink-700 bg-ink-900/95">
+          {/* selected seat chips */}
+          {summary.count > 0 && (
+            <div className="border-b border-ink-700 px-2 py-1.5">
+              <div className="flex items-start gap-1.5">
+                <ul className="flex max-h-16 min-w-0 flex-1 flex-wrap gap-1 overflow-y-auto scrollbar-thin">
+                  {summary.seats.map((s) => (
+                    <li key={s.id}>
+                      <span className="inline-flex h-6 items-center border border-ink-600 bg-ink-800 pl-1.5 font-mono text-[10px] text-paper-100">
+                        {s.row}-{s.number}
+                        <button
+                          type="button"
+                          onClick={() => deselectSeat(s.id)}
+                          aria-label={`Remove seat ${s.row} ${s.number}`}
+                          title={`Remove seat ${s.row}-${s.number}`}
+                          className="ml-1 grid h-6 w-5 place-items-center text-slate-400 transition-colors duration-100 hover:text-crimson-300"
+                        >
+                          <CloseIcon size={10} />
+                        </button>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={undoLast}
+                    disabled={!canUndo}
+                    className="inline-flex h-6 items-center gap-1 border border-ink-600 px-1.5 font-mono text-[10px] uppercase tracking-wide text-slate-300 transition-colors duration-100 hover:border-ink-500 hover:text-paper-50 disabled:opacity-40 disabled:hover:border-ink-600 disabled:hover:text-slate-300"
+                  >
+                    <UndoIcon size={10} />
+                    Undo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearSelection}
+                    className="inline-flex h-6 items-center border border-ink-600 px-1.5 font-mono text-[10px] uppercase tracking-wide text-slate-300 transition-colors duration-100 hover:border-ink-500 hover:text-paper-50"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* transport + totals */}
+          <div className="flex items-center gap-1.5 p-2">
             <button
               onClick={togglePlay}
               title={playing ? "Pause trailer" : "Play trailer"}
-              className="grid h-8 w-8 place-items-center rounded-md bg-white/10 text-white transition hover:bg-white/20"
+              aria-label={playing ? "Pause trailer" : "Play trailer"}
+              className="grid h-9 w-9 shrink-0 place-items-center border border-ink-600 text-slate-300 transition-colors duration-100 hover:border-ink-500 hover:text-paper-50"
             >
-              {playing ? (
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                  <rect x="6" y="5" width="4" height="14" rx="1" />
-                  <rect x="14" y="5" width="4" height="14" rx="1" />
-                </svg>
-              ) : (
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M8 5v14l11-7z" />
-                </svg>
-              )}
+              {playing ? <PauseIcon size={13} /> : <PlayIcon size={13} />}
             </button>
             <button
               onClick={toggleMute}
-              title={muted ? "Unmute" : "Mute"}
-              className="grid h-8 w-8 place-items-center rounded-md bg-white/10 text-white transition hover:bg-white/20"
+              title={muted ? "Unmute trailer" : "Mute trailer"}
+              aria-label={muted ? "Unmute trailer" : "Mute trailer"}
+              className="grid h-9 w-9 shrink-0 place-items-center border border-ink-600 text-slate-300 transition-colors duration-100 hover:border-ink-500 hover:text-paper-50"
             >
-              {muted ? (
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path d="M11 5 6 9H3v6h3l5 4z" />
-                  <path d="m17 9 4 6M21 9l-4 6" />
-                </svg>
-              ) : (
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path d="M11 5 6 9H3v6h3l5 4z" />
-                  <path d="M16 9a4 4 0 0 1 0 6" />
-                </svg>
-              )}
+              {muted ? <SoundOffIcon size={13} /> : <SoundOnIcon size={13} />}
             </button>
-            <span className="hidden text-[10px] font-semibold uppercase tracking-wider text-white/35 sm:block">
-              Trailer
-            </span>
-          </div>
 
-          <div className="mx-1 hidden h-8 w-px bg-white/10 sm:block" />
+            <div className="mx-0.5 hidden h-7 w-px bg-ink-700 sm:block" />
 
-          {/* selection */}
-          <div className="min-w-0 flex-1">
-            {summary.count === 0 ? (
-              <p className="text-[11px] text-white/45">
-                Click any available seat in 3D — or use{" "}
-                <span className="text-white/75">Suggest seats</span>.
-              </p>
-            ) : (
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                <p className="truncate text-[11px] font-semibold text-white">
-                  {summary.seats
-                    .map((s) => `${s.row}-${s.number}`)
-                    .join(", ")}
+            <div className="min-w-0 flex-1">
+              {summary.count === 0 ? (
+                <p className="truncate text-[11px] text-slate-400">
+                  Tap a seat in 3D or on the 2D map, or use Suggest seats.
                 </p>
-                <span className="text-[10px] text-white/40">
-                  avg quality {summary.avg}
-                </span>
-              </div>
+              ) : (
+                <div className="min-w-0">
+                  <p className="truncate text-[11px] font-medium text-paper-50">
+                    {summary.count} seat{summary.count > 1 ? "s" : ""} · avg
+                    quality {summary.avg}
+                  </p>
+                  <p className="truncate font-mono text-[9px] uppercase tracking-[0.1em] text-slate-500">
+                    Row {summary.seats.map((s) => s.row).join(", ")}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {summary.count > 0 && (
+              <>
+                <div className="shrink-0 text-right">
+                  <p className="font-mono text-[13px] font-semibold tabular-nums text-paper-50">
+                    {CURRENCY}
+                    {summary.subtotal}
+                  </p>
+                  <p className="font-mono text-[9px] uppercase tracking-wide text-slate-500">
+                    total
+                  </p>
+                </div>
+                <button
+                  onClick={openBooking}
+                  className="shrink-0 rounded-sm bg-crimson-600 px-3 py-2 text-[11px] font-semibold text-paper-50 transition-colors duration-100 hover:bg-crimson-500"
+                >
+                  Proceed
+                </button>
+              </>
             )}
           </div>
-
-          {summary.count > 0 && (
-            <>
-              <div className="text-right">
-                <p className="text-sm font-black text-white">
-                  {CURRENCY}
-                  {summary.subtotal}
-                </p>
-                <p className="text-[9px] text-white/40">
-                  {summary.count} seat{summary.count > 1 ? "s" : ""}
-                </p>
-              </div>
-              <button
-                onClick={openBooking}
-                className="rounded-lg bg-[var(--brand)] px-4 py-2 text-xs font-bold text-white transition hover:brightness-110"
-              >
-                Proceed to Pay
-              </button>
-            </>
-          )}
         </div>
       </div>
     </>

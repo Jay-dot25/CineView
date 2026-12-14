@@ -10,14 +10,14 @@ import type { Seat, SeatCategory } from "@/types";
 
 /**
  * ---------------------------------------------------------------------------
- * CineView 3D — sculpted auditorium furniture & audience
+ * CineView 3D: sculpted auditorium furniture & audience
  * ---------------------------------------------------------------------------
  * Both the chairs and the people are generated as small sets of *merged,
  * bevelled* geometries and drawn with one `InstancedMesh` per part, so a
  * 378-seat IMAX house still renders in a handful of draw calls.
  *
  * Realism principles used throughout:
- *   • never a raw BoxGeometry — every hard edge is bevelled or lofted,
+ *   • never a raw BoxGeometry, every hard edge is bevelled or lofted,
  *   • materials carry the colour/sheen (fabric vs stitched leather vs velvet),
  *     so instance colour is reserved for *lighting* highlights, never tint,
  *   • people are individually varied (skin, hair, attire, height, head yaw)
@@ -91,7 +91,7 @@ export const CHAIR_SPECS: Record<SeatCategory, ChairSpec> = {
     luxe: false,
     panY: SEAT_GEOMETRY.seatHeight,
   },
-  // Dark charcoal stitched leather — slightly deeper and more relaxed.
+  // Dark charcoal stitched leather, slightly deeper and more relaxed.
   Premium: {
     tier: "Premium",
     width: 0.53,
@@ -122,7 +122,7 @@ export function chairPanTop(spec: ChairSpec): number {
  * Backrest height above the seat pan (mirrors `chairParts`).
  *
  * These are tuned so the *top of the headrest in the row in front stays below
- * a seated eye* — the classic cinema sightline rule. With a 0.24 m rake in
+ * a seated eye*, the classic cinema sightline rule. With a 0.24 m rake in
  * Screen 3 that is tight, so recliner backs stop just under the crown rather
  * than towering over it.
  */
@@ -143,7 +143,7 @@ export function headrestTop(spec: ChairSpec): number {
 /**
  * The parts a chair is made of. Each entry becomes one InstancedMesh, so all
  * cushioning shares one material and all metalwork shares another. Colours are
- * fixed per finish — *never* the neon 2D map palette.
+ * fixed per finish, *never* the neon 2D map palette.
  */
 export type ChairPart = {
   name: string;
@@ -220,7 +220,7 @@ export function chairParts(spec: ChairSpec): ChairPart[] {
   // ---- backrest: ergonomic S-curve, lumbar, headrest pillow -------------
   // Built around a recline pivot at the top of the pan so a deeper recline
   // extends the crown *backwards* (z+) rather than lifting it above a seated
-  // head — otherwise a recliner's pillow would hide the person sitting in it.
+  // head, otherwise a recliner's pillow would hide the person sitting in it.
   const backZ = D * 0.22;
   const tilt = spec.recline;
   const backH = backHeight(spec);
@@ -274,7 +274,7 @@ export function chairParts(spec: ChairSpec): ChairPart[] {
   const armY = panY + 0.19;
   const armLen = spec.luxe ? D * 0.72 : D * 0.56;
   // Armrests are inset *under* the cushion's outer edge, not bolted onto the
-  // side. Two neighbouring chairs therefore never interpenetrate — which at a
+  // side. Two neighbouring chairs therefore never interpenetrate, which at a
   // 0.55 m pitch is what makes a row read as one continuous padded rail.
   const armPadW = spec.luxe ? 0.095 : 0.046;
   const armInset = spec.luxe ? 0.048 : 0.05;
@@ -426,7 +426,7 @@ function ChairSet({ seats, category }: ChairSetProps) {
   const spec = useMemo(() => CHAIR_SPECS[category], [category]);
 
   const parts = useMemo(() => chairParts(spec), [spec]);
-  // One material *instance* per part, created once — recreating these inside
+  // One material *instance* per part, created once, recreating these inside
   // render would leak GPU programmes and detach them from their meshes.
   const materials = useMemo(
     () => parts.map((p) => chairMaterial(p.material)),
@@ -746,13 +746,13 @@ function Audience({ seats }: { seats: Seat[] }) {
 
   const materials = useMemo(() => {
     // Keyed by part name so the lookup in JSX can never return `undefined`.
-    // `color` stays white because instance colours multiply it — except the
-    // legs, which sit in the row-front shadow and need a touch more light.
+    // `color` stays a neutral multiplier because instance colours multiply it,
+    // which keeps every chair's own upholstery colour intact.
     return Object.fromEntries(
       parts.map((part) => [
         part.name,
         new THREE.MeshStandardMaterial({
-          color: "#ffffff",
+          color: "#f5f3ee",
           roughness: part.roughness,
           metalness: part.metalness ?? 0,
           envMapIntensity: 0.5,
@@ -870,7 +870,7 @@ function SelectionOverlays() {
             </mesh>
 
             {/* a faint cyan wash floating just behind the chair reads as a
-                light halo — it never tints the upholstery itself */}
+                light halo, it never tints the upholstery itself */}
             <mesh position={[0, 0.5, chair.depth * 0.32]}>
               <planeGeometry args={[chair.width * 0.92, 0.9]} />
               <meshBasicMaterial

@@ -8,7 +8,7 @@ import type { SeatStatus } from "@/types";
  *
  * Statuses: "available" | "locked" | "booked".
  * Temporary locks auto-expire after LOCK_TTL so an abandoned checkout frees the
- * seats. State lives in the server process — fine for this prototype, and the
+ * seats. State lives in the server process, fine for this prototype, and the
  * keying (showtimeId) is what keeps two shows in the same hall independent.
  */
 

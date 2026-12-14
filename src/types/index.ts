@@ -30,7 +30,7 @@ export interface GridSeatCell {
   kind: "seat";
   /** Number printed on the seat (may restart per block in real halls). */
   number: number;
-  /** Tier id — resolves a price, chair category and colour. */
+  /** Tier id, resolves a price, chair category and colour. */
   tier: string;
 }
 
@@ -81,7 +81,7 @@ export interface AuditoriumGrid {
   format: string;
   /** Total grid columns (including void / aisle columns). */
   gridCols: number;
-  /** Rows ordered front → back, with cross-aisles inline. */
+  /** Rows ordered front to back, with cross-aisles inline. */
   rows: GridRowEntry[];
   tiers: GridTier[];
   /* --- physical dimensions (metres) ---------------------------------- */

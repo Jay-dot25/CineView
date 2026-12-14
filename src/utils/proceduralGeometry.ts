@@ -15,7 +15,7 @@ const upVec = new THREE.Vector3(0, 1, 0);
  *
  * Used for cushions and backrests: the width follows a smooth profile so the
  * pan is narrower at the knee break than at the hips, and the resulting normals
- * are computed for shading — never flat cardboard.
+ * are computed for shading, never flat cardboard.
  */
 export function loftGeometry(opts: {
   sections: { z: number; halfWidth: number; y0: number; y1: number }[];
@@ -84,7 +84,7 @@ export function loftGeometry(opts: {
   return geom;
 }
 
-/** A rounded, bevelled slab — the workhorse for cushions, pads and panels. */
+/** A rounded, bevelled slab, the workhorse for cushions, pads and panels. */
 export function slab(
   w: number,
   h: number,
@@ -137,7 +137,7 @@ export function slab(
   return geom;
 }
 
-/** Tapered cylinder between two points — necks, arms, legs, stanchions. */
+/** Tapered cylinder between two points, necks, arms, legs, stanchions. */
 export function limb(
   a: THREE.Vector3,
   b: THREE.Vector3,

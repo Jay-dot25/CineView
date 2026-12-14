@@ -13,7 +13,7 @@ import { useBookingStore } from "@/store/useBookingStore";
 
 /**
  * Procedural IBL. Without an environment map, `MeshStandardMaterial` has no
- * specular information and leather/metal read as flat matte cardboard — which
+ * specular information and leather/metal read as flat matte cardboard, which
  * is exactly the "cartoonish" look we are replacing. A PMREM-filtered room
  * gives every chair subtle highlights for free, with no downloaded HDRI.
  */
@@ -48,7 +48,36 @@ function RoomAtmosphere() {
   const far = layout
     ? Math.max(30, layout.width * 1.3 + layout.depth * 1.5)
     : 60;
-  return <fog attach="fog" args={["#05070c", far * 0.7, far]} />;
+  return <fog attach="fog" args={["#0e0f11", far * 0.7, far]} />;
+}
+
+/**
+ * Touch handling for the canvas.
+ *
+ * Drag-to-look and pinch-to-zoom must not scroll the page underneath, so the
+ * canvas declares `touch-action: none` and cancels the gesture itself. Without
+ * this, a one-finger drag on a phone scrolls the booking page and the camera
+ * never moves.
+ */
+function TouchGuard() {
+  const gl = useThree((s) => s.gl);
+
+  useEffect(() => {
+    const el = gl.domElement;
+    const prev = el.style.touchAction;
+    el.style.touchAction = "none";
+    // Two-finger gestures must not zoom the viewport either.
+    const stop = (e: TouchEvent) => {
+      if (e.touches.length > 1) e.preventDefault();
+    };
+    el.addEventListener("touchmove", stop, { passive: false });
+    return () => {
+      el.style.touchAction = prev;
+      el.removeEventListener("touchmove", stop);
+    };
+  }, [gl]);
+
+  return null;
 }
 
 export default function SceneCanvas() {
@@ -63,7 +92,7 @@ export default function SceneCanvas() {
       }}
       camera={{ position: [0, 16, 30], fov: 45, near: 0.1, far: 200 }}
     >
-      <color attach="background" args={["#05070c"]} />
+      <color attach="background" args={["#0e0f11"]} />
       <RoomAtmosphere />
       <StudioEnvironment />
 
@@ -71,6 +100,7 @@ export default function SceneCanvas() {
       <Screen3D />
       <Seats3D />
       <CameraRig />
+      <TouchGuard />
     </Canvas>
   );
 }

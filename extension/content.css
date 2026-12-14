@@ -1,70 +1,72 @@
 /* ---------------------------------------------------------------------------
-   CineView 3D — injected UI
-   Scoped under `cineview-` and high-specificity so the host page's stylesheet
-   cannot restyle the button or the overlay.
+   CineView 3D: injected UI
+   Everything is scoped under `cineview-` and marked !important, because the
+   host page is a third-party booking site whose stylesheet we do not control.
+   The design matches the app: opaque charcoal surfaces, 1px hairlines, 2 to 6px
+   radii, IBM Plex with a system fallback, and no gradients or glow.
    --------------------------------------------------------------------------- */
 
 .cineview-fab {
   position: fixed !important;
-  right: 20px !important;
-  bottom: 20px !important;
+  right: 16px !important;
+  bottom: 16px !important;
   z-index: 2147483000 !important;
   display: inline-flex !important;
   align-items: center !important;
-  gap: 8px !important;
-  padding: 12px 18px !important;
+  gap: 7px !important;
+  min-height: 40px !important;
+  padding: 0 13px !important;
   margin: 0 !important;
-  border: 0 !important;
-  border-radius: 999px !important;
-  background: linear-gradient(135deg, #eb4d4b 0%, #c0392b 100%) !important;
-  color: #fff !important;
-  font: 800 13px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
-    sans-serif !important;
+  border: 1px solid #2a2d32 !important;
+  border-radius: 4px !important;
+  background: #111214 !important;
+  color: #f2f3f5 !important;
+  font: 500 12px/1 "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", Roboto, sans-serif !important;
   letter-spacing: 0.01em !important;
   text-transform: none !important;
   cursor: pointer !important;
-  box-shadow: 0 10px 30px rgba(3, 7, 18, 0.35),
-    0 2px 6px rgba(3, 7, 18, 0.25) !important;
-  transition: transform 0.16s ease, box-shadow 0.16s ease,
-    opacity 0.16s ease !important;
+  box-shadow: 0 2px 8px rgba(8, 9, 11, 0.35) !important;
+  transition: background-color 140ms ease, border-color 140ms ease !important;
   -webkit-font-smoothing: antialiased !important;
 }
 
 .cineview-fab:hover {
-  transform: translateY(-1px) !important;
-  box-shadow: 0 14px 34px rgba(3, 7, 18, 0.42),
-    0 3px 8px rgba(3, 7, 18, 0.28) !important;
+  background: #1a1b1f !important;
+  border-color: #3a3e45 !important;
 }
 
-.cineview-fab:active {
-  transform: translateY(0) !important;
+/* No press animation: the colour change is the whole feedback. */
+.cineview-fab:focus-visible {
+  outline: 2px solid #ae4b45 !important;
+  outline-offset: 2px !important;
 }
 
 .cineview-fab-icon {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
+  color: #c4645e !important;
 }
 
 .cineview-fab-hidden {
   display: none !important;
 }
 
+/* A single border pulse, pointer-events safe, to say "nothing to open yet".
+   Deliberately not a bounce or a shake. */
 .cineview-shake {
-  animation: cineview-shake 0.42s ease !important;
+  animation: cineview-nudge 420ms ease 1 !important;
 }
 
-@keyframes cineview-shake {
-  0%, 100% { transform: translateX(0); }
-  20% { transform: translateX(-5px); }
-  40% { transform: translateX(5px); }
-  60% { transform: translateX(-3px); }
-  80% { transform: translateX(3px); }
+@keyframes cineview-nudge {
+  0%, 100% { border-color: #2a2d32; }
+  50% { border-color: #a4544c; }
 }
 
-/* ---------------------------------------------------------------------------
-   Overlay
-   --------------------------------------------------------------------------- */
+/* --------------------------------------------------------------------------- */
+/* Overlay                                                                     */
+/* --------------------------------------------------------------------------- */
 
 .cineview-overlay {
   position: fixed !important;
@@ -80,85 +82,25 @@
 .cineview-backdrop {
   position: absolute !important;
   inset: 0 !important;
-  background: rgba(5, 7, 12, 0.72) !important;
-  backdrop-filter: blur(6px) !important;
-  -webkit-backdrop-filter: blur(6px) !important;
+  background: rgba(8, 9, 11, 0.72) !important;
 }
 
 .cineview-panel {
   position: absolute !important;
-  inset: 2.5vh 2.5vw !important;
-  display: flex !important;
-  flex-direction: column !important;
+  inset: 12px !important;
   overflow: hidden !important;
-  border-radius: 16px !important;
-  background: #05070c !important;
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6) !important;
+  border: 1px solid #2a2d32 !important;
+  border-radius: 6px !important;
+  background: #111214 !important;
+  box-shadow: 0 8px 28px rgba(8, 9, 11, 0.5) !important;
 }
 
-.cineview-bar {
-  display: flex !important;
-  align-items: center !important;
-  gap: 10px !important;
-  height: 44px !important;
-  padding: 0 6px 0 16px !important;
-  background: #0b0d12 !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
-  color: #f4f6fb !important;
-  font: 600 12px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
-    sans-serif !important;
-}
-
-.cineview-brand {
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 8px !important;
-  letter-spacing: 0.04em !important;
-  text-transform: uppercase !important;
-  font-size: 11px !important;
-  color: rgba(244, 246, 251, 0.75) !important;
-}
-
-.cineview-brand::before {
-  content: "" !important;
-  width: 8px !important;
-  height: 8px !important;
-  border-radius: 999px !important;
-  background: #eb4d4b !important;
-  box-shadow: 0 0 10px rgba(235, 77, 75, 0.8) !important;
-}
-
-.cineview-spacer {
-  flex: 1 1 auto !important;
-}
-
-.cineview-close {
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  width: 32px !important;
-  height: 32px !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  border: 0 !important;
-  border-radius: 8px !important;
-  background: transparent !important;
-  color: rgba(244, 246, 251, 0.65) !important;
-  font-size: 22px !important;
-  line-height: 1 !important;
-  cursor: pointer !important;
-}
-
-.cineview-close:hover {
-  background: rgba(255, 255, 255, 0.1) !important;
-  color: #fff !important;
-}
-
-.cineview-frame-wrap {
-  position: relative !important;
-  flex: 1 1 auto !important;
-  min-height: 0 !important;
-  background: #05070c !important;
+@media (max-width: 767px) {
+  .cineview-panel {
+    inset: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+  }
 }
 
 .cineview-iframe {
@@ -166,26 +108,37 @@
   width: 100% !important;
   height: 100% !important;
   border: 0 !important;
-  background: #05070c !important;
+  background: #111214 !important;
 }
 
 .cineview-loader {
   position: absolute !important;
   inset: 0 !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  color: rgba(244, 246, 251, 0.45) !important;
-  font: 500 13px/1 ui-sans-serif, system-ui, sans-serif !important;
-  pointer-events: none !important;
-  transition: opacity 0.25s ease !important;
+  display: grid !important;
+  place-items: center !important;
+  background: #111214 !important;
+  color: #8b9098 !important;
+  font: 400 12px/1.4 "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif !important;
+  letter-spacing: 0.02em !important;
+  transition: opacity 120ms ease !important;
 }
 
 .cineview-loader-hidden {
   opacity: 0 !important;
+  pointer-events: none !important;
 }
 
+/* The host page must not scroll behind a full-screen overlay. */
 html.cineview-locked,
 html.cineview-locked body {
   overflow: hidden !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cineview-fab,
+  .cineview-loader,
+  .cineview-shake {
+    animation: none !important;
+    transition: none !important;
+  }
 }

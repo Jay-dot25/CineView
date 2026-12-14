@@ -7,8 +7,8 @@ import { payloadToGrid } from "./payloadToGrid";
 /**
  * Build a `Screening` from a scraped live seat map.
  *
- * The `Showtime` here is synthetic — there is no catalogue entry for someone
- * else's booking page — but every field is filled so the HUD, ticket and 3D
+ * The `Showtime` here is synthetic, there is no catalogue entry for someone
+ * else's booking page, but every field is filled so the HUD, ticket and 3D
  * header keep working unchanged.
  */
 export function screeningFromPayload(payload: EmbedLayoutPayload): Screening {

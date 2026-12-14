@@ -2,7 +2,7 @@ import type { GridLayout, GridRowSlot, GridSeatRow } from "@/types";
 
 /**
  * ---------------------------------------------------------------------------
- * Grid → 3D scene adapters
+ * Grid to 3D scene adapters
  * ---------------------------------------------------------------------------
  * The auditorium shell must reflect the *printed* layout, not an idealised
  * one. These helpers turn the resolved matrix into the pieces the scene draws:
@@ -16,7 +16,7 @@ import type { GridLayout, GridRowSlot, GridSeatRow } from "@/types";
 
 export interface Tread {
   key: string;
-  /** World centre X of the tread (not necessarily 0 — asymmetric houses). */
+  /** World centre X of the tread (not necessarily 0, asymmetric houses). */
   centerX: number;
   /** Centre Y of the box. */
   centerY: number;
@@ -92,9 +92,9 @@ export function rowWalkwayRuns(
 }
 
 /**
- * Treads for every row, ordered front → back.
+ * Treads for every row, ordered front to back.
  *
- * Each tread is a solid terrace from the ground up to that row's seat height —
+ * Each tread is a solid terrace from the ground up to that row's seat height , 
  * exactly how a real raked auditorium is built. That means there is never a
  * floating slab, a seam between rows, or a hole under a cross-aisle landing.
  *
@@ -125,7 +125,7 @@ export function treadsFromLayout(layout: GridLayout): Tread[] {
       return;
     }
 
-    // The front row (y = 0) *is* the floor — the hall's floor plane is its
+    // The front row (y = 0) *is* the floor, the hall's floor plane is its
     // tread, so emitting a slab there would dip below ground level.
     if (slot.y <= 1e-6) return;
 
@@ -147,7 +147,7 @@ export function treadsFromLayout(layout: GridLayout): Tread[] {
     });
   });
 
-  // Render order should follow the house, front → back.
+  // Render order should follow the house, front to back.
   out.sort((a, b) => a.z - b.z);
   return out;
 }
