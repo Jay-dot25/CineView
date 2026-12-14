@@ -68,6 +68,59 @@
   }
 
   /**
+   * Idle gap that ends a paint burst.
+   *
+   * The page paints a frame in many calls, then stops. If more than 40ms pass
+   * between two calls, the next one is the beginning of a new frame: the map
+   * was panned, zoomed or repainted, and the old seats are no longer on screen.
+   * Without this, a drag produces two copies of the room.
+   */
+  var IDLE_GAP_MS = 40;
+
+  /**
+   * Begin a paint tick for this canvas.
+   *
+   * Two things end a frame besides an explicit clear: a gap of more than 40ms
+   * with no calls, and a change to `canvas.width` or `canvas.height`, which
+   * wipes the backing store and therefore every seat drawn before it.
+   */
+  function tick(rec) {
+    var now = Date.now();
+    var canvas = rec.canvas;
+    var resized =
+      (canvas.width || 0) !== rec.width || (canvas.height || 0) !== rec.height;
+    if (resized) {
+      rec.width = canvas.width || 0;
+      rec.height = canvas.height || 0;
+      discard(rec);
+    } else if (rec.lastCallAt && now - rec.lastCallAt > IDLE_GAP_MS) {
+      // A new burst after a pause: keep what was there, but do not merge the
+      // new paint into it.
+      startFresh(rec);
+    }
+    rec.lastCallAt = now;
+  }
+
+  /** Drop the frame in progress and any committed frame. */
+  function discard(rec) {
+    rec.frame = newFrame({ index: rec.index });
+    rec.pending = newFrame({ index: rec.index });
+  }
+
+  /**
+   * End the frame being drawn.
+   *
+   * What has been recorded so far becomes *the* frame, and the next draw calls
+   * start a fresh buffer. When the repaint finishes it replaces this frame
+   * wholesale, so an old pan cannot survive beside the new one; if the page
+   * stops painting after the clear, the last complete frame is still available
+   * rather than an empty canvas.
+   */
+  function startFresh(rec) {
+    commit(rec);
+  }
+
+  /**
    * The record for one canvas: the most recent frame plus the frame in
    * progress. A canvas is created lazily, on its first recorded call, so an
    * untouched `<canvas>` element costs nothing.
@@ -84,6 +137,9 @@
         canvas: canvas,
         frame: newFrame({ index: index }),
         pending: newFrame({ index: index }),
+        lastCallAt: 0,
+        width: canvas.width || 0,
+        height: canvas.height || 0,
       };
       frames.set(canvas, rec);
       canvases.push(rec);
@@ -92,24 +148,22 @@
   }
 
   /**
-   * Fold the frame in progress into the canvas's frame.
+   * Close the frame in progress.
    *
-   * Frames are merged, not swapped: a page that clears the canvas and redraws
-   * would otherwise hand the parser whichever half of the redraw it caught. Merging
-   * keeps the whole latest frame, and duplicates are removed by the parser's own
-   * centre dedupe.
+   * The new frame *replaces* the old one. Merging was the bug: a page that
+   * clears and redraws would hand the parser both the old room and the new one,
+   * and 274 seats became 339 with row Z twice.
    */
   function commit(rec) {
     var p = rec.pending;
     if (!p.rects.length && !p.texts.length) return false;
     rec.frame = {
       index: rec.index,
-      rects: rec.frame.rects.concat(p.rects),
-      texts: rec.frame.texts.concat(p.texts),
+      rects: p.rects,
+      texts: p.texts,
       cleared: (rec.frame.cleared || 0) + 1,
       startedAt: p.startedAt,
     };
-    rec.frame.cleared += 1;
     rec.pending = newFrame({ index: rec.index });
     return true;
   }
@@ -316,12 +370,26 @@
       var canvas = canvasOf(ctx);
       if (!canvas) return;
       var rec = frameFor(canvas);
-      // A clear over most of the canvas is the page starting a new frame.
-      var w = canvas.width || 0;
-      var h = canvas.height || 0;
-      var area = Math.abs(Number(a[2]) || 0) * Math.abs(Number(a[3]) || 0);
-      if (!w || !h || area >= w * h * 0.5) {
-        commit(rec);
+      tick(rec);
+      /* The clear is drawn in the *current transform*, and the page keeps that
+         transform under devicePixelRatio and while panning. Comparing the raw
+         arguments against the backing store therefore missed every clear at
+         dpr 1.5 or on a zoomed map, which is how two frames merged. Transform
+         the rectangle into canvas pixels first, then compare areas. */
+      var x = Number(a[0]) || 0;
+      var y = Number(a[1]) || 0;
+      var w = Number(a[2]) || 0;
+      var h = Number(a[3]) || 0;
+      var p0 = toCanvas(ctx, x, y);
+      var p1 = toCanvas(ctx, x + w, y + h);
+      var clearedW = Math.abs(p1.x - p0.x);
+      var clearedH = Math.abs(p1.y - p0.y);
+      var canvasW = canvas.width || 0;
+      var canvasH = canvas.height || 0;
+      var cleared = clearedW * clearedH;
+      var total = canvasW * canvasH;
+      if (!canvasW || !canvasH || cleared >= total * 0.5) {
+        startFresh(rec);
       }
     });
   });
@@ -421,6 +489,7 @@
     // a screen, never a seat, and recording it only slows the parser down.
     if (box.w > box.h * 2.5 && box.w > 24) return;
     var rec = frameFor(canvas);
+    tick(rec);
     if (rec.pending.rects.length >= MAX_SHAPES) return;
     // `rect(...)` then `fill()` reports the same box twice; a page that strokes
     // a rounded rect reports the fill and the hairline separately, and those
@@ -497,12 +566,18 @@
         var w = Number(a[2]);
         var h = Number(a[3]);
         if (!isFinite(x) || !isFinite(y) || !isFinite(w) || !isFinite(h)) return;
-        // A full canvas background fill also starts a new frame.
+        var rec = frameFor(canvas);
+        tick(rec);
+        // A full canvas background fill also starts a new frame. Tested in
+        // transformed space, for the same reason as `clearRect`.
+        var p0 = toCanvas(ctx, x, y);
+        var p1 = toCanvas(ctx, x + w, y + h);
+        var coveredW = Math.abs(p1.x - p0.x);
+        var coveredH = Math.abs(p1.y - p0.y);
         var cw = canvas.width || 0;
         var ch = canvas.height || 0;
-        if (cw && ch && w * h >= cw * ch * 0.85) {
-          var rec = frameFor(canvas);
-          commit(rec);
+        if (cw && ch && coveredW * coveredH >= cw * ch * 0.85) {
+          startFresh(rec);
           // The background itself is not a seat: paint it and return.
           return;
         }
@@ -555,6 +630,7 @@
       var kind = textKind(text);
       if (!kind) return;
       var rec = frameFor(canvas);
+      tick(rec);
       if (rec.pending.texts.length >= MAX_TEXTS) return;
       var x = Number(a[1]);
       var y = Number(a[2]);
@@ -604,6 +680,7 @@
       }
       var frame = rec.frame;
       out.push({
+        paintedAt: frame.startedAt,
         index: rec.index,
         width: canvas.width || 0,
         height: canvas.height || 0,

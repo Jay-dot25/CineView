@@ -98,8 +98,13 @@ export default function SeatMatrix({
   }, [layout.seats]);
 
   const cols = Math.max(1, usedCols.max - usedCols.min + 1);
-  const cell = compact ? 18 : 26;
-  const height = compact ? 16 : 22;
+  /* Cell sizing has to hold two digits at the panel's font size.
+     At 18px wide with 8px mono type, "25" is about 9.6px of glyphs in a 16px
+     content box, and any rounding or a device pixel ratio above 1 takes the
+     leading digit with it. The cell is wider, the gutter padding is gone, and
+     the type is set below the computed width so the digits always fit. */
+  const cell = compact ? 21 : 28;
+  const height = compact ? 19 : 24;
   const gap = 2;
   // Wide enough for "AA", plus a gutter so a label is never clipped by the
   // panel edge when the matrix is scrolled to its left edge.
@@ -194,10 +199,17 @@ export default function SeatMatrix({
                           ? " · On hold"
                           : ""
                       }`}
-                      className={`flex items-center justify-center rounded-sm border font-mono font-medium transition-colors duration-100 ${
+                      className={`flex items-center justify-center overflow-hidden rounded-sm border px-0 font-mono font-medium leading-none tabular-nums transition-colors duration-100 ${
                         palette[state]
-                      } ${compact ? "text-[8px]" : "text-[9px]"}`}
-                      style={{ width: cell, height }}
+                      }`}
+                      style={{
+                        width: cell,
+                        height,
+                        // Bind the type to the cell: 8px on a 21px tile leaves
+                        // room for two digits plus their side bearings.
+                        fontSize: compact ? 9 : 10,
+                        letterSpacing: "-0.02em",
+                      }}
                     >
                       {seat.status === "booked" ? "×" : seat.number}
                     </button>

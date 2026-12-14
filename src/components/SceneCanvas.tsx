@@ -2,7 +2,6 @@
 
 import { useEffect } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
-import { Environment } from "@react-three/drei";
 import * as THREE from "three";
 import { RectAreaLightUniformsLib, RoomEnvironment } from "three-stdlib";
 import CinemaEnvironment from "./CinemaEnvironment";
@@ -27,7 +26,11 @@ function StudioEnvironment() {
     RectAreaLightUniformsLib.init();
 
     const pmrem = new THREE.PMREMGenerator(gl);
-    const env = pmrem.fromScene(RoomEnvironment(), 0.06);
+    /* Blur is in radians, and PMREMGen warns and clips above what its sample
+       budget can represent: at 0.06 three.module.js logs
+       "sigmaRadians, 0.06, is too large and will clip". 0.04 is below that
+       ceiling and still soft enough to remove the hard room edges. */
+    const env = pmrem.fromScene(RoomEnvironment(), 0.04);
     scene.environment = env.texture;
     // Keep reflections subordinate to the screen light.
     scene.environmentIntensity = 0.32;
@@ -38,7 +41,10 @@ function StudioEnvironment() {
     };
   }, [gl, scene]);
 
-  return <Environment preset="night" background={false} environmentIntensity={0.18} />;
+  /* `preset` loads from the CDN and is not needed: the PMREM room above is the
+     environment. The drei <Environment> here only contributes a second,
+     unblurred map, so it is left out and the room stands on its own. */
+  return null;
 }
 
 /** Fog tuned to the active room so far walls fade like a real black box. */
