@@ -30,13 +30,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: false, error: "No active tab." });
         return;
       }
-      chrome.tabs.sendMessage(tab.id, { type: "CINEVIEW_OPEN_OVERLAY" }, () => {
-        // Reading `lastError` suppresses the "no receiving end" console noise
-        // when the page has no content script (e.g. an unsupported site).
+      chrome.tabs.sendMessage(tab.id, { type: "CINEVIEW_OPEN_OVERLAY" }, (res) => {
+        // Reading `lastError` suppresses the console noise, and its presence is
+        // the one reliable signal that there is no content script in the page.
+        // That is not an unsupported URL: it is a tab that was open before the
+        // extension was installed or reloaded, and a single reload fixes it.
         const err = chrome.runtime.lastError;
-        sendResponse(
-          err ? { ok: false, error: "This page is not supported." } : { ok: true }
-        );
+        if (err) {
+          sendResponse({ ok: false, error: "no receiving end" });
+          return;
+        }
+        sendResponse(res || { ok: true });
       });
     });
     return true; // keep the channel open for the async response

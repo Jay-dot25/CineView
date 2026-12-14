@@ -22,8 +22,18 @@
 
   var DEFAULT_VIEWER = "http://localhost:3000/embed";
 
-  /** Only a seat-layout route may be touched. */
-  var SEAT_ROUTE = /\/seat-?layout(\/|$|\?)/i;
+  /** Route rules live in routes.js so the popup cannot disagree with us. */
+  var ROUTES = window.CineViewRoutes || null;
+
+  function urlAllowed(url) {
+    if (ROUTES) return ROUTES.urlAllowed(url || location);
+    // Fail closed: without the rule set, touch nothing.
+    return false;
+  }
+
+  function routeReason() {
+    return ROUTES ? ROUTES.reasonFor(location) : "unsupported-host";
+  }
 
   var BUTTON_ID = "cineview-3d-launch";
 
@@ -63,7 +73,7 @@
   /* ------------------------------------------------------------------ */
 
   function onSeatRoute() {
-    return SEAT_ROUTE.test(location.pathname);
+    return urlAllowed(location);
   }
 
   function currentPath() {
@@ -279,6 +289,9 @@
       return;
     }
 
+    // The key is theatre + screen, and both come from the header, never from
+    // the hostname: `district.in` as a theatre name would collide every venue
+    // into one entry.
     var theatre = payload.theatreName || "";
     var screen = payload.screenLabel || payload.screenName || "";
 
@@ -476,7 +489,13 @@
 
       if (msg.type === "CINEVIEW_OPEN_OVERLAY") {
         if (!onSeatRoute()) {
-          sendResponse({ ok: false, error: "Open a seat-layout page first." });
+          sendResponse({
+            ok: false,
+            error:
+              routeReason() === "district-listing"
+                ? "Open a seat-layout page on district.in first."
+                : "Open a seat-layout page, or the local test page, first.",
+          });
           return false;
         }
         state.parsed = null; // the page may have moved on
@@ -526,4 +545,10 @@
   }
 
   window.__CineViewState = state;
+  // Exposed so the popup contract and the tests can check the allowlist.
+  window.__CineViewRoutes = {
+    urlAllowed: urlAllowed,
+    onSeatRoute: onSeatRoute,
+    routeReason: routeReason,
+  };
 })();

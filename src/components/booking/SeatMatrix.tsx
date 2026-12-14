@@ -24,20 +24,41 @@ interface Props {
   onHover?: (id: string | null) => void;
   /** Smaller cells for the in-3D side panel. */
   compact?: boolean;
+  /**
+   * Surface the matrix is drawn on. `light` is the booking page's paper; `dark`
+   * is the in-3D panel, where a solid white tile is a flashlight in a dark
+   * room and every seat has to be legible against charcoal.
+   */
+  tone?: "light" | "dark";
   /** Hide the screen bar / tier column when the host supplies its own header. */
   showChrome?: boolean;
   className?: string;
 }
 
-/* Seat fill tokens. The bright palette stays 2D-only; 3D chairs keep their
-   realistic materials. Light stone paper, crimson for "yours", warm grey for
-   occupied, muted amber for a transient hold. */
+/* Seat fill tokens, per surface. The bright palette stays 2D-only; 3D chairs
+   keep their realistic materials.
+
+   light: paper tile, stone border, slate number.
+   dark:  charcoal tile with a stone hairline, so an on-sale seat reads as a
+          seat rather than as a hole in the panel; an occupied seat drops to a
+          dimmer surface with a faint cross; a selected seat is crimson. */
 const STATE = {
-  available:
-    "border-paper-400 bg-paper-100 text-slate-700 hover:border-crimson-500 hover:bg-crimson-50",
-  selected: "border-crimson-600 bg-crimson-500 text-paper-50",
-  locked: "border-warn bg-warn/15 text-warn cursor-not-allowed",
-  booked: "border-paper-400/60 bg-paper-300 text-paper-500 cursor-not-allowed",
+  light: {
+    available:
+      "border-paper-400 bg-paper-50 text-slate-800 hover:border-crimson-500 hover:bg-crimson-50",
+    selected: "border-crimson-600 bg-crimson-500 text-paper-50",
+    locked: "border-warn bg-warn/20 text-warn cursor-not-allowed",
+    booked:
+      "border-paper-400/70 bg-paper-300 text-paper-500/80 cursor-not-allowed",
+  },
+  dark: {
+    available:
+      "border-ink-500 bg-ink-700 text-paper-100 hover:border-crimson-400 hover:bg-ink-600",
+    selected: "border-crimson-400 bg-crimson-600 text-paper-50",
+    locked: "border-warn/70 bg-warn/25 text-warn cursor-not-allowed",
+    booked:
+      "border-ink-700 bg-ink-900 text-slate-600 cursor-not-allowed",
+  },
 } as const;
 
 export default function SeatMatrix({
@@ -47,6 +68,7 @@ export default function SeatMatrix({
   onHover,
   compact = false,
   showChrome = true,
+  tone = "light",
   className,
 }: Props) {
   const { grid } = layout;
@@ -78,8 +100,18 @@ export default function SeatMatrix({
   const cols = Math.max(1, usedCols.max - usedCols.min + 1);
   const cell = compact ? 18 : 26;
   const height = compact ? 16 : 22;
-  const gap = compact ? 2 : 2;
-  const labelW = compact ? 20 : 28;
+  const gap = 2;
+  // Wide enough for "AA", plus a gutter so a label is never clipped by the
+  // panel edge when the matrix is scrolled to its left edge.
+  const labelW = compact ? 26 : 32;
+
+  const palette = STATE[tone];
+  const gutterText =
+    tone === "dark"
+      ? "text-slate-400"
+      : "text-slate-600";
+  const aisleLine = tone === "dark" ? "bg-ink-600" : "bg-paper-400";
+  const aisleText = tone === "dark" ? "text-slate-500" : "text-slate-500";
 
   return (
     <div
@@ -87,7 +119,7 @@ export default function SeatMatrix({
       aria-label="Seat map"
     >
       <div
-        className="mx-auto flex min-w-max flex-col items-center py-1"
+        className="mx-auto flex min-w-max flex-col items-stretch py-1"
         style={{ gap: gap + 1 }}
       >
         {grid.rows.map((entry, entryIndex) => {
@@ -97,13 +129,15 @@ export default function SeatMatrix({
                 key={`aisle-${entryIndex}`}
                 className="flex w-full items-center gap-2 px-2 py-1"
               >
-                <span className="h-px flex-1 bg-paper-400" />
+                <span className={`h-px flex-1 ${aisleLine}`} />
                 {!compact && (
-                  <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-slate-500">
+                  <span
+                    className={`font-mono text-[9px] uppercase tracking-[0.2em] ${aisleText}`}
+                  >
                     Walkway
                   </span>
                 )}
-                <span className="h-px flex-1 bg-paper-400" />
+                <span className={`h-px flex-1 ${aisleLine}`} />
               </div>
             );
           }
@@ -116,8 +150,10 @@ export default function SeatMatrix({
           return (
             <div key={entry.label} className="flex items-center gap-2">
               <span
-                className="shrink-0 text-right font-mono text-[10px] font-medium text-slate-500"
-                style={{ width: labelW }}
+                className={`shrink-0 pl-2 pr-1.5 text-right font-mono font-medium ${gutterText} ${
+                  compact ? "text-[9px]" : "text-[10px]"
+                }`}
+                style={{ width: labelW + 8 }}
               >
                 {entry.label}
               </span>
@@ -159,7 +195,7 @@ export default function SeatMatrix({
                           : ""
                       }`}
                       className={`flex items-center justify-center rounded-sm border font-mono font-medium transition-colors duration-100 ${
-                        STATE[state]
+                        palette[state]
                       } ${compact ? "text-[8px]" : "text-[9px]"}`}
                       style={{ width: cell, height }}
                     >

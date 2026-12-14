@@ -22,7 +22,16 @@
   "use strict";
 
   var STORE_KEY = "savedScreens";
-  var VERSION = 1;
+  /**
+   * Schema version.
+   *
+   * v1 was written by a parser that counted District's empty spacer cells as
+   * seats: those entries hold 399 "seats" with no aisles, and merging live
+   * status into that geometry would draw a wall-to-wall room. Bumping the
+   * version invalidates every v1 entry on sight, so a stale cache can never
+   * outlive the bug that produced it.
+   */
+  var CACHE_VERSION = 2;
   var MAX_ENTRIES = 40;
 
   /* A test or the service worker can swap the backing store. */
@@ -39,13 +48,50 @@
     }
   }
 
+  /**
+   * Read the store, dropping anything written by an older schema.
+   *
+   * The purge happens on read rather than on install, because a service worker
+   * update and a content-script update do not land at the same moment: until
+   * this code runs, the old entries are simply ignored, and they are removed
+   * the first time anything reads or writes.
+   */
   function readAll(cb) {
-    if (adapter) return adapter.get(function (v) { cb(v || {}); });
+    if (adapter) {
+      return adapter.get(function (v) {
+        cb(migrate(v || {}));
+      });
+    }
     var store = chromeStore();
-    if (!store) return cb(memory);
+    if (!store) return cb(migrate(memory));
     store.get({ [STORE_KEY]: {} }, function (o) {
-      cb((o && o[STORE_KEY]) || {});
+      cb(migrate((o && o[STORE_KEY]) || {}));
     });
+  }
+
+  /** Keep only entries this schema understands; report if anything was dropped. */
+  function migrate(all) {
+    var out = {};
+    var dropped = 0;
+    Object.keys(all).forEach(function (k) {
+      var rec = all[k];
+      if (rec && rec.version === CACHE_VERSION && rec.structure) out[k] = rec;
+      else dropped++;
+    });
+    if (dropped) {
+      // Persist the purge, through whichever store is active, so the old
+      // 399-seat geometry cannot come back on the next read.
+      memory = out;
+      if (adapter) {
+        adapter.set(out, function () {});
+      } else {
+        var store = chromeStore();
+        var payload = {};
+        payload[STORE_KEY] = out;
+        if (store) store.set(payload, function () {});
+      }
+    }
+    return out;
   }
 
   function writeAll(all, cb) {
@@ -146,7 +192,7 @@
     var key = keyFor(entry.theatreName, entry.screenName);
     readAll(function (all) {
       var rec = {
-        version: VERSION,
+        version: CACHE_VERSION,
         theatreKey: key,
         theatreName: entry.theatreName || "",
         screenName: entry.screenName || "",
@@ -185,6 +231,9 @@
     readAll(function (all) {
       var rec = all[key];
       if (!rec || !rec.structure) return cb({ hit: false, key: key });
+      if (rec.version !== CACHE_VERSION) {
+        return cb({ hit: false, key: key, reason: "cache version changed" });
+      }
       if (liveFingerprint && rec.structure.fingerprint &&
           liveFingerprint !== rec.structure.fingerprint) {
         return cb({ hit: false, key: key, reason: "layout changed" });
@@ -303,6 +352,8 @@
 
   var api = {
     STORE_KEY: STORE_KEY,
+    CACHE_VERSION: CACHE_VERSION,
+    _migrate: migrate,
     normalize: normalize,
     keyFor: keyFor,
     structureFrom: structureFrom,
