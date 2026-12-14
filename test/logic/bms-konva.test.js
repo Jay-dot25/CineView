@@ -666,5 +666,285 @@ console.log("\nfixtures: a stage with no seat records is not the room");
   check("and the capture says so", captured.konva === null, captured.konva);
 }
 
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+/* ================================================================== */
+/* The live failures, one by one                                       */
+/* ================================================================== */
+
+console.log("\ninstall: the hook is present before the seat page exists");
+{
+  /* BookMyShow reaches `/seat-layout` by client-side routing. The hook loads at
+     `document_start` on the film page, where the URL has no seat layout in it,
+     and must still be listening when `history.pushState` moves the page. The
+     old version returned early on any other path, so the isolated world asked a
+     world with nobody in it and every scan came back with zero seats. */
+  const dom = new JSDOM(
+    `<!doctype html><html><body>
+      <h1>Avengers: Doomsday</h1>
+      <div class="seat-map-wrap"></div>
+    </body></html>`,
+    {
+      runScripts: "outside-only",
+      pretendToBeVisual: true,
+      url: "https://in.bookmyshow.com/movies/vija/avengers",
+    }
+  );
+  const win = dom.window;
+  win.getComputedStyle = () => ({
+    backgroundColor: "rgb(250,250,250)",
+    color: "rgb(40,40,40)",
+    overflowY: "visible",
+    overflowX: "visible",
+    borderTopColor: "rgba(0,0,0,0)",
+    opacity: "1",
+    pointerEvents: "auto",
+  });
+  win.eval(read("bmsCanvasHook.js"));
+  check("the hook installs on a film page", !!win.__CineViewBmsHook && win.__CINEVIEW_BMS_HOOK_INSTALLED__ === true);
+
+  /* The page routes itself to the seat layout and only then builds Konva. */
+  win.history.pushState({}, "", "/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217");
+  const konva = makeKonva();
+  const main = buildStage(win, konva, { width: 900, height: 640, top: 120, left: 60 });
+  win.Konva = { stages: [main.stage] };
+  buildRoom(konva, main.layer, {
+    rows: CCTL_ROWS,
+    tiers: [{ at: 0, text: "\u20b9330 3D GOLD" }],
+    statusFor: () => "available",
+    seatIdFor: (row, label) => "CCTL:" + row + ":" + label,
+    priceFor: () => 330,
+    areaCode: "SC3",
+  });
+
+  const snapshot = win.__CineViewBmsHook.extractFromKonva();
+  check("the listener installed on the film page answers after the route change",
+    !!snapshot && snapshot.seats.length === 274, snapshot && snapshot.seats.length);
+  check("the snapshot carries the seat layout url",
+    /seat-layout/.test(snapshot.href), snapshot.href);
+  check("the reply is telemetry-complete",
+    (() => {
+      const cap = win.__CineViewBmsHook.capture();
+      return cap.hookAlive === true && cap.hasKonva === true && cap.stageCount === 1 && cap.konvaError === null;
+    })(), win.__CineViewBmsHook.capture());
+}
+
+console.log("\ncollections: Konva's lists are not arrays, and seatObj holds functions");
+{
+  /* `getChildren()` returns a Konva `Collection`, which is array-like and not an
+     Array, and a live `seatObj` carries function values (formatters, click
+     handlers). Reading either naively throws or produces a reply that cannot be
+     cloned, which is exactly the silent `captured=0` this suite guards. */
+  const page = makePage("https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217");
+  const { win, konva, main } = page;
+
+  /** An array-like with no iterator, the way an older Konva hands children back. */
+  function collection(items) {
+    const out = { length: items.length };
+    items.forEach((item, i) => {
+      out[i] = item;
+    });
+    return out;
+  }
+  /* The full CCTL room, on the stage page.main() already points at. */
+  buildRoom(konva, main, {
+    rows: CCTL_ROWS,
+    tiers: [
+      { at: 0, text: "\u20b9330 3D GOLD" },
+      { at: 1, text: "\u20b9212 3D EXECUTIVE" },
+    ],
+    statusFor: () => "available",
+    seatIdFor: (row, label) => "CCTL:" + row + ":" + label,
+    priceFor: () => 330,
+    areaCode: "SC3",
+  });
+  const all = main.getChildren();
+  const visible = all.filter((n) => n.attrs && n.attrs.seatObj);
+  check("the fixture room is 274 groups before reshaping", visible.length === 274, visible.length);
+  /* The stage layers go through the same reshaping, so the reader has to reach
+     the room through a Collection at every level. */
+  const stage = page.mainStage;
+  const stageChildren = stage.getChildren();
+
+  /* Reshape every node's children into a Collection and give a few seats a live
+     seatObj with functions on it, as the page does. */
+  [stage].forEach((node) => {
+    const children = node.getChildren();
+    node.getChildren = () => collection(children);
+  });
+  void stageChildren;
+  [main].concat(all).forEach((node) => {
+    const children = node.getChildren();
+    node.getChildren = () => collection(children);
+  });
+  visible.forEach((group, i) => {
+    if (i % 3 === 0) {
+      group.attrs.seatObj.formatPrice = function () {
+        return 330;
+      };
+      group.attrs.seatObj.onPick = function () {
+        return null;
+      };
+      group.attrs.seatObj.nested = { handler: function () {}, note: "kept" };
+    }
+  });
+
+  let snapshot = null;
+  let threw = null;
+  try {
+    snapshot = win.__CineViewBmsHook.extractFromKonva();
+  } catch (e) {
+    threw = String((e && e.message) || e);
+  }
+  check("a Collection is read without throwing", threw === null, threw);
+  check("every seat survives the Collection", snapshot && snapshot.seats.length === 274,
+    snapshot && snapshot.seats.length);
+  check("a function-valued field is stripped, not fatal",
+    snapshot.seats.filter((s) => s.seatId === visible[0].attrs.id)[0] !== undefined);
+
+  /* The reply must survive postMessage's structured clone. */
+  const captured = win.__CineViewBmsHook.capture();
+  let cloned = null;
+  let cloneError = null;
+  try {
+    cloned = structuredClone
+      ? structuredClone(captured)
+      : JSON.parse(JSON.stringify(captured));
+  } catch (e) {
+    cloneError = String((e && e.message) || e);
+  }
+  check("the capture reply is structured-cloneable", cloneError === null, cloneError);
+  check("and it still carries the room", cloned && cloned.konva && cloned.konva.seats.length === 274,
+    cloned && cloned.konva && cloned.konva.seats.length);
+  const parsed = win.__CineViewBmsParser.parse({ captured: captured });
+  check("the parser reads the Collection room", parsed && parsed.summary.seats === 274,
+    parsed && parsed.summary.seats);
+}
+
+console.log("\ninjection: a second copy of the hook is a no-op");
+{
+  /* `chrome.scripting.executeScript` can land on a tab that already has the
+     content script's own hook. Two listeners would answer every request twice,
+     and the content script would see two replies for one request id. */
+  const page = makePage("https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217");
+  const { win } = page;
+  const first = win.__CineViewBmsHook;
+  const listeners = [];
+  const original = win.addEventListener.bind(win);
+  win.addEventListener = (type, fn) => {
+    if (type === "message") listeners.push(fn);
+    return original(type, fn);
+  };
+  win.eval(read("bmsCanvasHook.js"));
+  check("the install flag is set", win.__CINEVIEW_BMS_HOOK_INSTALLED__ === true);
+  check("the first reader is still the one on window", win.__CineViewBmsHook === first);
+  check("the second load registers no message listener", listeners.length === 0, listeners.length);
+
+  /* And the surviving hook still answers exactly once. */
+  let replies = 0;
+  const onReply = (event) => {
+    const data = event && event.data;
+    if (data && data.type === "cineview:bms-capture-response") replies++;
+  };
+  win.addEventListener("message", onReply);
+  win.postMessage({ type: "cineview:bms-capture-request", requestId: "t1" }, "*");
+  setImmediate(() => {
+    win.removeEventListener("message", onReply);
+
+    console.log("\nhandshake: the content script waits for the reply, it does not spin");
+    const dom = new JSDOM(
+      `<!doctype html><html><body><div class="seat-map-wrap"></div></body></html>`,
+      {
+        runScripts: "outside-only",
+        pretendToBeVisual: true,
+        url: "https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217",
+      }
+    );
+    const w2 = dom.window;
+    w2.getComputedStyle = () => ({
+      backgroundColor: "rgb(250,250,250)",
+      color: "rgb(40,40,40)",
+      overflowY: "visible",
+      overflowX: "visible",
+      borderTopColor: "rgba(0,0,0,0)",
+      opacity: "1",
+      pointerEvents: "auto",
+    });
+    /* Count every request the isolated world posts, and answer none of them for
+       the first two: that is the silent world the live site had. */
+    let requests = 0;
+    let injects = 0;
+    let muted = false;
+    w2.chrome = {
+      runtime: {
+        lastError: null,
+        sendMessage: (msg, cb) => {
+          if (msg && msg.type === "CINEVIEW_INJECT_HOOK") {
+            injects++;
+            setTimeout(() => cb({ ok: true }), 5);
+            return;
+          }
+          if (cb) cb(undefined);
+        },
+        onMessage: { addListener: () => {} },
+      },
+      storage: { sync: { get: (d, cb) => cb(d) } },
+    };
+    w2.addEventListener("message", (event) => {
+      const data = event && event.data;
+      if (!data || data.type !== "cineview:bms-capture-request") return;
+      requests++;
+      if (muted) return;
+      // The hook appears only after the content script injects it.
+      if (injects === 0) return;
+      setTimeout(() => {
+        w2.postMessage(
+          {
+            type: "cineview:bms-capture-response",
+            requestId: data.requestId,
+            hookAlive: true,
+            hasKonva: true,
+            stageCount: 2,
+            seatGroupCount: 138,
+            konvaError: null,
+            konva: { seats: [] },
+            canvases: [],
+          },
+          "*"
+        );
+      }, 10);
+    });
+    w2.eval(read("routes.js"));
+    w2.eval(read("content.js"));
+
+    const started = Date.now();
+    w2.__CineViewContent.requestCanvasCapture((result) => {
+      const elapsed = Date.now() - started;
+      check("the reply reaches the content script", !!result && result.hookAlive === true, result);
+      check("the telemetry is passed through",
+        result && result.stageCount === 2 && result.seatGroupCount === 138,
+        result && [result.stageCount, result.seatGroupCount]);
+      check("the hook was injected once, on the second silence", injects === 1, injects);
+      check("no more than four requests were sent", requests <= 4, requests);
+      check("it waited rather than spinning", elapsed >= 250, elapsed);
+
+      /* And the empty world: four attempts, one injection, a reason, no loop. */
+      muted = true;
+      injects = 0;
+      const silentStart = requests;
+      const silentClock = Date.now();
+      w2.__CineViewContent.state.lastCapture = null;
+      w2.__CineViewContent.requestCanvasCapture((none) => {
+        const sent = requests - silentStart;
+        check("a world with nobody listening is reported, not thrown",
+          !!none && none.hookAlive === false && none.captured === false, none);
+        check("exactly four attempts, then it stops", sent === 4, sent);
+        check("the hook is injected once in the whole scan", injects === 1, injects);
+        check("the retries are spaced, not a spin", Date.now() - silentClock >= 900,
+          Date.now() - silentClock);
+        check("and the failure carries a reason",
+          typeof none.error === "string" && none.error.length > 0, none);
+        console.log(`\n${pass} passed, ${fail} failed`);
+        process.exit(fail ? 1 : 0);
+      });
+    });
+  });
+}

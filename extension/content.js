@@ -54,14 +54,23 @@
    */
   var CAPTURE_REQUEST = "cineview:bms-capture-request";
   var CAPTURE_RESPONSE = "cineview:bms-capture-response";
-  var CAPTURE_TIMEOUT = 900;
+  /** One attempt: long enough for a busy main thread, short enough to retry. */
+  var CAPTURE_TIMEOUT = 250;
+  /** Attempts per scan. Four of them is one second of a page that is asleep. */
+  var CAPTURE_ATTEMPTS = 4;
   /** Click one seat on the page's own Konva seat handler, by seat id. */
   var CLICK_REQUEST = "cineview:bms-click-seat";
   var CLICK_RESPONSE = "cineview:bms-click-seat-response";
   var CLICK_TIMEOUT = 700;
 
-  function requestCanvasCapture(cb) {
-    if (currentSite() !== "bookmyshow") return cb(null);
+  /**
+   * One request to the main world, with its own short deadline.
+   *
+   * Short on purpose: the caller retries, so a lost message costs a quarter of
+   * a second rather than a whole scan, and the retry is also what covers a
+   * handler that was still being installed when the first message arrived.
+   */
+  function requestCaptureOnce(cb) {
     var settled = false;
     var timer = null;
     var requestId = "cap-" + Date.now() + "-" + Math.floor(Math.random() * 1e6);
@@ -88,11 +97,92 @@
       finish(null);
       return;
     }
-    // A page without the hook never answers, and the DOM path still works, so
-    // this is a wait with a floor, not a failure.
     timer = setTimeout(function () {
       finish(null);
     }, CAPTURE_TIMEOUT);
+  }
+
+  /** Ask the service worker to inject the main-world hook into this tab. */
+  function injectHook(cb) {
+    var done = false;
+    function finish(result) {
+      if (done) return;
+      done = true;
+      cb(result);
+    }
+    try {
+      chrome.runtime.sendMessage({ type: "CINEVIEW_INJECT_HOOK" }, function (res) {
+        // Reading lastError is what keeps a missing worker quiet.
+        void chrome.runtime.lastError;
+        finish(res || { ok: false });
+      });
+      setTimeout(function () {
+        finish({ ok: false, reason: "inject timeout" });
+      }, 800);
+    } catch (e) {
+      finish({ ok: false, reason: String(e) });
+    }
+  }
+
+  /**
+   * The capture, with the retry and injection the live site needs.
+   *
+   * The failure this replaces: a tab opened before the extension (re)loaded has
+   * no hook in its main world, so every request went unanswered. The content
+   * script treated silence as "no capture", parsed the DOM, found nothing, and
+   * was asked again by the overlay's own wake-ups, which is how one click
+   * produced forty empty scans in under a second. Now silence is retried, then
+   * the hook is injected into the live page (Konva keeps every `seatObj` in
+   * memory, so nothing has to be reloaded), and only then is a scan reported
+   * as empty, with the reason attached.
+   */
+  function requestCanvasCapture(cb) {
+    if (currentSite() !== "bookmyshow") return cb(null);
+
+    var attempts = 0;
+    var injected = false;
+
+    function attempt() {
+      attempts += 1;
+      requestCaptureOnce(function (result) {
+        if (result) {
+          result.attempts = attempts;
+          cb(result);
+          return;
+        }
+        if (!injected && attempts >= 2) {
+          // Two silences in a row means nobody is listening, not a busy page.
+          injected = true;
+          injectHook(function (res) {
+            if (res && res.ok) {
+              attempt();
+              return;
+            }
+            cb({
+              hookAlive: false,
+              captured: false,
+              attempts: attempts,
+              injectError: (res && (res.error || res.reason)) || "injection failed",
+            });
+          });
+          return;
+        }
+        if (attempts >= CAPTURE_ATTEMPTS) {
+          // Every attempt was answered with silence: nobody is in the main
+          // world, and the overlay says so rather than showing an empty room.
+          cb({
+            hookAlive: false,
+            captured: false,
+            attempts: attempts,
+            error: "no reply from the page hook after " + attempts + " attempts",
+          });
+          return;
+        }
+        attempt();
+      });
+    }
+
+    attempt();
   }
 
   /**
@@ -164,6 +254,10 @@
     loaderText: null,
     errorEl: null,
     statusEl: null,
+    /** What the last main-world capture reported, for the overlay's diagnostics. */
+    lastCapture: null,
+    /** True while a scan is in flight, so two triggers cannot run at once. */
+    scanning: false,
     /** Handshake bookkeeping. */
     frameLoaded: false,
     loadTimer: null,
@@ -319,10 +413,23 @@
   /* Parsing                                                             */
   /* ------------------------------------------------------------------ */
 
-  /** The synchronous half: enough to mount the button and show a readout. */
+  /**
+   * The synchronous half: enough to mount the button and show a readout.
+   *
+   * It is cached, and it is quiet. BookMyShow churns its DOM continuously, so a
+   * probe that re-parsed and logged on every mutation produced forty identical
+   * `scan canvases=0` lines in under a second, which reads exactly like a
+   * broken loop. The probe only decides whether the button has something to
+   * say; the real, logged parse is the one the click runs.
+   */
+  var PARSE_PROBE_MS = 400;
+
   function parseNow() {
     if (state.parsed) return state.parsed;
     if (state.parsing) return null;
+    var now = Date.now();
+    if (state.lastProbeAt && now - state.lastProbeAt < PARSE_PROBE_MS) return null;
+    state.lastProbeAt = now;
     state.parsing = true;
     try {
       if (currentSite() === "bookmyshow") {
@@ -330,7 +437,7 @@
         // report the DOM path. The button still mounts: the real parse happens
         // on the click, once the capture has been asked for.
         state.parsed = window.__CineViewBmsParser
-          ? window.__CineViewBmsParser.parse({ captured: null })
+          ? window.__CineViewBmsParser.parse({ captured: null, quiet: true })
           : null;
         if (state.parsed && !state.parsed.payload) state.parsed = null;
       } else if (window.__CineViewSeatParser) {
@@ -354,13 +461,38 @@
       return;
     }
     requestCanvasCapture(function (captured) {
+      /* The capture carries telemetry even when it carries no seats, and the
+         telemetry is what makes an empty scan explainable instead of a mystery:
+         a hook that never answered, a page with no Konva, and a stage with no
+         seat records are three different problems with three different fixes. */
+      state.lastCapture = {
+        hookAlive: !!(captured && captured.hookAlive),
+        captured: !!(captured && captured.captured),
+        hasKonva: !!(captured && captured.hasKonva),
+        stageCount: (captured && captured.stageCount) || 0,
+        seatGroupCount: (captured && captured.seatGroupCount) || 0,
+        konvaError: (captured && captured.konvaError) || "",
+        injectError: (captured && captured.injectError) || "",
+        attempts: (captured && captured.attempts) || 0,
+      };
       var result = null;
       try {
         result = window.__CineViewBmsParser.parse({ captured: captured });
       } catch (e) {
         result = null;
       }
-      done(result && result.payload ? result : null);
+      if (result && result.payload) {
+        done(result);
+        return;
+      }
+      // Nothing to build, but the reason still has to reach the overlay.
+      done(
+        result || {
+          payload: null,
+          reason: captured && captured.hookAlive === false ? "the page hook did not answer" : "no seats found",
+          diagnostics: {},
+        }
+      );
     });
   }
 
@@ -371,17 +503,25 @@
    */
   function watchGrid() {
     if (!document.body || state.observer) return;
-    var pending = false;
+    /* A trailing debounce, one timer, and a floor between re-evaluations. The
+       old version scheduled a timer per mutation because its guard only fired
+       when a parse had already succeeded, which on a canvas-only page is never:
+       a grid that mounts two hundred nodes in one frame produced two hundred
+       timers and two hundred parses. */
+    var timer = null;
+    var lastRun = 0;
+    var COOLDOWN_MS = 600;
     state.observer = new MutationObserver(function () {
       if (!onSeatRoute()) return;
-      if (state.parsed && pending) return;
-      pending = true;
-      setTimeout(function () {
-        pending = false;
+      if (timer) clearTimeout(timer);
+      var wait = Math.max(300, COOLDOWN_MS - (Date.now() - lastRun));
+      timer = setTimeout(function () {
+        timer = null;
+        lastRun = Date.now();
         // Invalidate and re-evaluate; never open anything.
         state.parsed = null;
         sync();
-      }, 350);
+      }, wait);
     });
     state.observer.observe(document.body, { childList: true, subtree: true });
   }
@@ -426,22 +566,45 @@
    * hand the layout to the viewer.
    */
   function runScan(isRescan) {
+    /* One scan at a time. The overlay, the Retry button, the mutation watcher
+       and the viewer's own re-scan can all ask for a fresh parse within the
+       same second, and running them concurrently is how one click turns into a
+       burst of identical empty scans in the console. A request that arrives
+       during a scan is remembered and honoured once, after it finishes. */
+    if (state.scanning) {
+      state.scanQueued = true;
+      return;
+    }
+    state.scanning = true;
+    state.scanQueued = false;
     setScanning(true);
     var started = Date.now();
     parseFull(function (result) {
+      state.scanning = false;
       state.scanCount += 1;
       var elapsed = Date.now() - started;
       setScanning(false);
 
       if (!result || !result.payload) {
+        /* A queued scan is dropped here on purpose: the next one would find the
+           same empty page and the overlay would only flicker. The user has a
+           Retry button, and a real change in the page re-triggers a scan. */
+        state.scanQueued = false;
         var d = (result && result.diagnostics) || {};
+        var cap = state.lastCapture || {};
         showError({
           title: "No seat grid found on this page",
           detail:
             "CineView looked for the seat map and found nothing to read. " +
             (result && result.reason ? "Reason: " + result.reason + ". " : "") +
-            "The page may still be loading, or this showtime may not have a map yet.",
+            (cap.hookAlive
+              ? "The page hook answered but this map had no seat records in it."
+              : "The page hook did not answer, so the map was read from the page itself."),
           counts: [
+            ["Hook replied", cap.hookAlive ? "yes" : "no"],
+            ["Konva stages", String(cap.stageCount || 0)],
+            ["Konva seats", String(cap.seatGroupCount || 0)],
+            ["Hook error", cap.konvaError || cap.injectError || "none"],
             ["Seats in the page", String(d.domSeats || 0)],
             ["Boxes captured", String(d.rawBoxes || 0)],
             ["Numbers captured", String(d.rawTexts || 0)],
@@ -454,6 +617,10 @@
 
       setStatus("loading", "Building the 3D auditorium");
       deliver(result, isRescan);
+      if (state.scanQueued) {
+        state.scanQueued = false;
+        runScan(true);
+      }
     });
   }
 
@@ -1174,16 +1341,26 @@
     installRouteWatcher();
     watchGrid();
     loadSettings();
-    // Also re-evaluate when the grid appears well after DOMContentLoaded.
+    /* Re-evaluate when the grid appears well after DOMContentLoaded.
+       On BookMyShow the grid lives in the canvas, so a DOM-only parse can never
+       find it and this must not stop trying: the interval is cheap, it only
+       re-syncs the button, and it stops the moment the route is no longer a
+       seat map. It is bounded on every other site, where a missing grid really
+       does mean there is nothing to show. */
     var tries = 0;
     var iv = setInterval(function () {
       tries++;
-      if (onSeatRoute() && parseNow()) {
+      if (!onSeatRoute()) {
+        clearInterval(iv);
+        return;
+      }
+      var found = parseNow();
+      if (found) {
         sync();
         clearInterval(iv);
         return;
       }
-      if (tries > 20) clearInterval(iv);
+      if (currentSite() !== "bookmyshow" && tries > 20) clearInterval(iv);
     }, 500);
   }
 

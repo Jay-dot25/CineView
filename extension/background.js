@@ -33,6 +33,71 @@ chrome.runtime.onInstalled.addListener(() => {
  * but the message channel closed before a response was received".
  */
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  /* Inject the main-world hook into the tab that asked for it.
+   *
+   * This exists for one real case: a tab that was already open when the
+   * extension was installed or reloaded has no content script and, more to the
+   * point here, no main-world hook. BookMyShow keeps every seat in memory as a
+   * Konva node, so injecting the reader into the live page reads the whole room
+   * without a reload. */
+  if (msg && msg.type === "CINEVIEW_INJECT_HOOK") {
+    let done = false;
+    const finish = (payload) => {
+      if (done) return;
+      done = true;
+      try {
+        sendResponse(payload);
+      } catch {
+        /* the channel may already be gone */
+      }
+    };
+
+    const fromSender = sender && sender.tab && typeof sender.tab.id === "number";
+    const run = (tabId) => {
+      try {
+        if (!chrome.scripting || typeof chrome.scripting.executeScript !== "function") {
+          finish({ ok: false, error: "scripting API unavailable" });
+          return;
+        }
+        chrome.scripting.executeScript(
+          {
+            target: { tabId: tabId },
+            files: ["bmsCanvasHook.js"],
+            world: "MAIN",
+          },
+          () => {
+            const err = chrome.runtime.lastError;
+            if (err) {
+              finish({ ok: false, error: String(err.message || err) });
+              return;
+            }
+            finish({ ok: true });
+          }
+        );
+      } catch (err) {
+        finish({ ok: false, error: String(err) });
+      }
+    };
+
+    if (fromSender) {
+      run(sender.tab.id);
+    } else {
+      try {
+        chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+          const tab = tabs && tabs[0];
+          if (!tab || typeof tab.id !== "number") {
+            finish({ ok: false, error: "No active tab." });
+            return;
+          }
+          run(tab.id);
+        });
+      } catch (err) {
+        finish({ ok: false, error: String(err) });
+      }
+    }
+    return true; // answered after `executeScript` comes back
+  }
+
   if (!msg || msg.type !== "CINEVIEW_OPEN_TAB_OVERLAY") return false;
 
   let answered = false;

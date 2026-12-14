@@ -40,15 +40,24 @@
 (function () {
   "use strict";
 
-  /* Only the seat-layout route, and only once. */
   /**
-   * The seat-layout route is where the room is. The hook now reads the Konva
-   * scene graph as well as wrapping canvas calls, so it no longer needs a
-   * canvas implementation to be present: a page that has not constructed one
-   * yet, or a test harness that stubs none, still gets the reader.
+   * Install once per page, on every BookMyShow page.
+   *
+   * There is deliberately no route check here. BookMyShow moves into
+   * `/seat-layout/...` by client-side routing, so a hook that ran at
+   * `document_start` on the film page and returned early would be absent for
+   * the whole visit: the content script would then ask a world nobody was
+   * listening in, and every parse would come back with zero seats. Reading the
+   * scene graph costs nothing until it is asked for, so the listener is always
+   * there and the route decides when it is used, not whether it exists.
+   *
+   * The flag makes a second injection a no-op, which matters because the
+   * content script can inject this file on demand into a tab that was opened
+   * before the extension (re)loaded.
    */
-  var PATH_OK = /\/seat-?layout(\/|$|\?)/i;
-  if (!PATH_OK.test(location.pathname + location.search)) return;
+  var INSTALL_FLAG = "__CINEVIEW_BMS_HOOK_INSTALLED__";
+  if (window[INSTALL_FLAG]) return;
+  window[INSTALL_FLAG] = true;
   if (window.__CineViewBmsHook) return;
 
   var REQUEST = "cineview:bms-capture-request";
@@ -819,14 +828,100 @@
     return "available";
   }
 
+  /**
+   * A Konva list as a plain array.
+   *
+   * `getChildren()` returns a `Collection` on some Konva versions and a plain
+   * array on others, and a Collection is array-like but not an Array: calling
+   * `forEach` or spreading it blindly is how a reader that works on one build
+   * throws on the next. Everything Konva hands back goes through here.
+   */
+  function toArrayLike(list) {
+    if (!list) return [];
+    if (Array.isArray(list)) return list;
+    var out = [];
+    try {
+      var length = list.length;
+      if (typeof length === "number") {
+        for (var i = 0; i < length; i++) out.push(list[i]);
+        return out;
+      }
+    } catch (e) {
+      /* fall through to the iterator */
+    }
+    try {
+      if (typeof list[Symbol.iterator] === "function") {
+        var it = list[Symbol.iterator]();
+        var step = it.next();
+        var guard = 0;
+        while (!step.done && guard < 20000) {
+          out.push(step.value);
+          step = it.next();
+          guard++;
+        }
+        return out;
+      }
+    } catch (e) {
+      /* a list that cannot be read is an empty list */
+    }
+    return out;
+  }
+
   /** Konva's own stage list, or [] when the page is not using it. */
   function konvaStages() {
     try {
       var K = window.Konva;
-      return K && Array.isArray(K.stages) ? K.stages : [];
+      return K ? toArrayLike(K.stages) : [];
     } catch (e) {
+      warn("reading window.Konva.stages", e);
       return [];
     }
+  }
+
+  /** A warning that is never the cause of a failure, but is never silent. */
+  function warn(what, err) {
+    try {
+      console.warn("[CineView 3D BMS hook]", what, err);
+    } catch (e) {
+      /* a missing console is not a broken reader */
+    }
+  }
+
+  /** Plain JSON for a value that came from the page. */
+  function safeJson(value, depth) {
+    var d = depth === undefined ? 0 : depth;
+    if (d > 4) return null;
+    if (value === null || value === undefined) return null;
+    var t = typeof value;
+    if (t === "string") return String(value);
+    if (t === "number") return isFinite(value) ? Number(value) : 0;
+    if (t === "boolean") return value;
+    if (t === "function") return null;
+    if (t === "symbol" || t === "bigint") return String(value);
+    if (Array.isArray(value)) {
+      return value.slice(0, 64).map(function (v) {
+        return safeJson(v, d + 1);
+      });
+    }
+    if (t === "object") {
+      var out = {};
+      var keys = [];
+      try {
+        keys = Object.keys(value).slice(0, 64);
+      } catch (e) {
+        return null;
+      }
+      for (var i = 0; i < keys.length; i++) {
+        var key = keys[i];
+        try {
+          out[String(key)] = safeJson(value[key], d + 1);
+        } catch (e) {
+          out[String(key)] = null;
+        }
+      }
+      return out;
+    }
+    return null;
   }
 
   function stageArea(stage) {
@@ -847,7 +942,7 @@
       out.push(node);
       var children = [];
       try {
-        children = typeof node.getChildren === "function" ? node.getChildren() : node.children || [];
+        children = toArrayLike(typeof node.getChildren === "function" ? node.getChildren() : node.children);
       } catch (e) {
         children = [];
       }
@@ -857,7 +952,7 @@
     for (var s = 0; s < stages.length; s++) {
       var layers = [];
       try {
-        layers = typeof stages[s].getChildren === "function" ? stages[s].getChildren() : [];
+        layers = toArrayLike(typeof stages[s].getChildren === "function" ? stages[s].getChildren() : []);
       } catch (e) {
         layers = [];
       }
@@ -872,7 +967,7 @@
     var text = null;
     var children = [];
     try {
-      children = typeof group.getChildren === "function" ? group.getChildren() : group.children || [];
+      children = toArrayLike(typeof group.getChildren === "function" ? group.getChildren() : group.children);
     } catch (e) {
       children = [];
     }
@@ -920,8 +1015,9 @@
    * from, all in unzoomed stage coordinates.
    */
   function extractFromKonva() {
-    var stages = konvaStages();
-    if (!stages.length) return null;
+    var staging = konvaStages();
+    if (!staging.length) return null;
+    var stages = staging;
 
     /* Two stages carry drawings in a Konva seat map: the little preview in the
        corner and the room itself. Only the room has seat groups, and if a build
@@ -989,24 +1085,29 @@
         label = "W" + accessibleAt;
       }
 
+      /* Every field is reduced to a primitive here, before it can come near
+         `postMessage`: the page's own record can hold functions, nested
+         objects or live references, and a single one of those makes the whole
+         reply throw `DataCloneError`, which looks exactly like an empty
+         capture from the other side. The node itself never leaves this world. */
       seats.push({
         seatId: String(
           seatObj.seatId || attrOf(group, "id") || attrOf(group, "name") || rowLabel + "-" + label
         ),
-        rowLabel: rowLabel,
-        label: label,
-        accessible: accessible,
+        rowLabel: String(rowLabel),
+        label: String(label),
+        accessible: !!accessible,
         price: Number(seatObj.curPrice) || 0,
         x: Math.round(x * 100) / 100,
         y: Math.round(y * 100) / 100,
         width: Math.round(width * 100) / 100,
         height: Math.round(height * 100) / 100,
-        fill: fill || null,
-        stroke: stroke || null,
-        status: status,
-        seatStatus: seatObj.seatStatus === undefined ? null : seatObj.seatStatus,
-        seatType: seatType === undefined ? null : seatType,
-        areaCode: seatObj.areaCode === undefined ? null : seatObj.areaCode,
+        fill: fill === undefined || fill === null ? null : String(fill),
+        stroke: stroke === undefined || stroke === null ? null : String(stroke),
+        status: String(status),
+        seatStatus: seatObj.seatStatus === undefined ? null : safeJson(seatObj.seatStatus),
+        seatType: seatType === undefined ? null : safeJson(seatType),
+        areaCode: seatObj.areaCode === undefined ? null : safeJson(seatObj.areaCode),
         node: group,
       });
     }
@@ -1045,15 +1146,17 @@
         var content = nodeText(tnode).trim();
         if (!content) continue;
         if (/(?:₹|rs\.?)\s*\d/i.test(content) && content.length < 60) {
-          tiers.push({ text: content, x: num(tnode.x(), 0), y: num(tnode.y(), 0) });
+          tiers.push({ text: String(content), x: num(tnode.x(), 0), y: num(tnode.y(), 0) });
         } else if (/all eyes this way|screen this way|screen/i.test(content) && content.length < 80) {
-          if (!screen) screen = { text: content, x: num(tnode.x(), 0), y: num(tnode.y(), 0), source: "text" };
+          if (!screen) {
+            screen = { text: String(content), x: num(tnode.x(), 0), y: num(tnode.y(), 0), source: "text" };
+          }
         }
       }
       if (!screen && /image/i.test(className)) {
         var alt = String(attrOf(tnode, "alt") || "");
         if (/screen/i.test(alt)) {
-          screen = { text: alt, x: num(tnode.x(), 0), y: num(tnode.y(), 0), source: "image" };
+          screen = { text: String(alt), x: num(tnode.x(), 0), y: num(tnode.y(), 0), source: "image" };
         }
       }
     }
@@ -1241,10 +1344,65 @@
   function capture() {
     var out = [];
     var konva = null;
+    var konvaError = null;
     try {
       konva = extractFromKonva();
     } catch (e) {
       konva = null;
+      konvaError = String((e && e.message) || e);
+      warn("extractFromKonva", e);
+    }
+    /* The snapshot carries each seat's live Konva node, because the click-back
+       needs it. That node is a graph of `attrs` that can hold functions and
+       parent references, and a capture is posted across worlds: leaving it in
+       makes `postMessage` throw `DataCloneError`, and the content script then
+       waits out its timeout and reports an empty room. So the reply is stripped
+       here, once, at the boundary. */
+    if (konva) {
+      try {
+        var seatsOut = [];
+        for (var k = 0; k < konva.seats.length; k++) {
+          var seat = konva.seats[k];
+          seatsOut.push({
+            seatId: String(seat.seatId),
+            rowLabel: String(seat.rowLabel),
+            label: String(seat.label),
+            accessible: !!seat.accessible,
+            price: Number(seat.price) || 0,
+            x: Number(seat.x) || 0,
+            y: Number(seat.y) || 0,
+            width: Number(seat.width) || 0,
+            height: Number(seat.height) || 0,
+            fill: seat.fill === null || seat.fill === undefined ? null : String(seat.fill),
+            stroke: seat.stroke === null || seat.stroke === undefined ? null : String(seat.stroke),
+            status: String(seat.status),
+            seatStatus: safeJson(seat.seatStatus),
+            seatType: safeJson(seat.seatType),
+            areaCode: safeJson(seat.areaCode),
+          });
+        }
+        konva = {
+          seats: seatsOut,
+          tiers: safeJson(konva.tiers) || [],
+          screen: safeJson(konva.screen),
+          stage: safeJson(konva.stage),
+          href: String(konva.href || location.href),
+          at: Number(konva.at) || Date.now(),
+        };
+      } catch (e) {
+        konva = null;
+        konvaError = String((e && e.message) || e);
+        warn("serialising the Konva snapshot", e);
+      }
+    }
+    var hasKonva = false;
+    var stageCount = 0;
+    try {
+      hasKonva = !!(window.Konva && typeof window.Konva === "object");
+      stageCount = konvaStages().length;
+    } catch (e) {
+      hasKonva = false;
+      stageCount = 0;
     }
     for (var i = 0; i < canvases.length; i++) {
       var rec = canvases[i];
@@ -1286,11 +1444,16 @@
     }
     return {
       type: RESPONSE,
+      hookAlive: true,
+      hasKonva: hasKonva,
+      stageCount: stageCount,
+      seatGroupCount: konva && konva.seats ? konva.seats.length : 0,
+      konvaError: konvaError,
       // The scene graph, when the page uses Konva. This is the exact room, and
       // the parser prefers it over anything reconstructed from draw calls.
       konva: konva,
       canvases: out,
-      href: location.href,
+      href: String(location.href),
       at: Date.now(),
     };
   }
@@ -1323,10 +1486,46 @@
     try {
       payload = capture();
     } catch (e) {
-      payload = { type: RESPONSE, canvases: [], error: String(e && e.message) };
+      warn("capture", e);
+      payload = {
+        type: RESPONSE,
+        hookAlive: true,
+        hasKonva: false,
+        stageCount: 0,
+        seatGroupCount: 0,
+        konvaError: String((e && e.message) || e),
+        konva: null,
+        canvases: [],
+        error: String((e && e.message) || e),
+      };
     }
     payload.requestId = data.requestId;
-    window.postMessage(payload, "*");
+    try {
+      window.postMessage(payload, "*");
+    } catch (e) {
+      /* A reply that cannot be cloned is still a reply: say so in the smallest
+         possible shape, so the content script learns the hook is alive instead
+         of waiting out its timeout and concluding there is none. */
+      warn("posting the capture reply", e);
+      try {
+        window.postMessage(
+          {
+            type: RESPONSE,
+            hookAlive: true,
+            hasKonva: false,
+            stageCount: 0,
+            seatGroupCount: 0,
+            konvaError: "reply could not be cloned: " + String((e && e.message) || e),
+            konva: null,
+            canvases: [],
+            requestId: data.requestId,
+          },
+          "*"
+        );
+      } catch (e2) {
+        warn("posting the fallback reply", e2);
+      }
+    }
   });
 
   /**
