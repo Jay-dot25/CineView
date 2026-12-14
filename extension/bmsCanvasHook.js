@@ -67,15 +67,18 @@
     };
   }
 
-  /**
-   * Idle gap that ends a paint burst.
-   *
-   * The page paints a frame in many calls, then stops. If more than 40ms pass
-   * between two calls, the next one is the beginning of a new frame: the map
-   * was panned, zoomed or repainted, and the old seats are no longer on screen.
-   * Without this, a drag produces two copies of the room.
-   */
+  /** Idle gap that ends a paint burst. */
   var IDLE_GAP_MS = 40;
+
+  /**
+   * How many seat-number `fillText` calls make a burst a *full* frame.
+   *
+   * A real room always prints more than fifteen numbers. A selection highlight,
+   * a hover ring, a zoom tick or a minimap nudge prints none or two. The number
+   * decides whether a burst replaces the room or is painted onto it, and that
+   * distinction is the difference between 274 seats and an empty capture.
+   */
+  var FULL_FRAME_MIN_TEXT = 15;
 
   /**
    * Begin a paint tick for this canvas.
@@ -87,6 +90,15 @@
   function tick(rec) {
     var now = Date.now();
     var canvas = rec.canvas;
+
+    /* A single page app can move to another showtime without a reload, so the
+       URL is part of the canvas's identity: when it changes, the room it was
+       showing is gone. */
+    if (rec.href !== location.href) {
+      rec.href = location.href;
+      discard(rec);
+    }
+
     var resized =
       (canvas.width || 0) !== rec.width || (canvas.height || 0) !== rec.height;
     if (resized) {
@@ -94,30 +106,24 @@
       rec.height = canvas.height || 0;
       discard(rec);
     } else if (rec.lastCallAt && now - rec.lastCallAt > IDLE_GAP_MS) {
-      // A new burst after a pause: keep what was there, but do not merge the
-      // new paint into it.
-      startFresh(rec);
+      // A new burst after a pause. Whether it replaces the room or is painted
+      // on top of it is decided in `commit`, by what it actually drew.
+      commit(rec);
     }
     rec.lastCallAt = now;
   }
 
-  /** Drop the frame in progress and any committed frame. */
+  /**
+   * Throw everything away for one canvas.
+   *
+   * Used when the canvas is resized (the backing store is wiped) and when the
+   * page moves to another showtime (every seat it drew belongs to the previous
+   * one).
+   */
   function discard(rec) {
     rec.frame = newFrame({ index: rec.index });
+    rec.lastFullFrame = null;
     rec.pending = newFrame({ index: rec.index });
-  }
-
-  /**
-   * End the frame being drawn.
-   *
-   * What has been recorded so far becomes *the* frame, and the next draw calls
-   * start a fresh buffer. When the repaint finishes it replaces this frame
-   * wholesale, so an old pan cannot survive beside the new one; if the page
-   * stops painting after the clear, the last complete frame is still available
-   * rather than an empty canvas.
-   */
-  function startFresh(rec) {
-    commit(rec);
   }
 
   /**
@@ -135,11 +141,15 @@
       rec = {
         index: index,
         canvas: canvas,
+        /** What the parser receives: the full room plus any incremental paint. */
         frame: newFrame({ index: index }),
+        /** The last burst that was a whole room. Kept across small repaints. */
+        lastFullFrame: null,
         pending: newFrame({ index: index }),
         lastCallAt: 0,
         width: canvas.width || 0,
         height: canvas.height || 0,
+        href: location.href,
       };
       frames.set(canvas, rec);
       canvases.push(rec);
@@ -147,23 +157,89 @@
     return rec;
   }
 
+  /** Count the seat numbers in a burst: the test for a whole room. */
+  function seatTextCount(frame) {
+    var n = 0;
+    for (var i = 0; i < frame.texts.length; i++) {
+      if (frame.texts[i].kind === "seat") n++;
+    }
+    return n;
+  }
+
+  /** Two recorded items closer than this are the same seat, redrawn. */
+  var SAME_SEAT_PX = 9;
+
+  function near(a, b) {
+    return Math.abs(a.x - b.x) <= SAME_SEAT_PX && Math.abs(a.y - b.y) <= SAME_SEAT_PX;
+  }
+
   /**
-   * Close the frame in progress.
+   * Paint a small repaint onto the room already recorded.
    *
-   * The new frame *replaces* the old one. Merging was the bug: a page that
-   * clears and redraws would hand the parser both the old room and the new one,
-   * and 274 seats became 339 with row Z twice.
+   * BookMyShow redraws one or two seats when a selection changes or the pointer
+   * hovers: two boxes, two numbers, no clear. That burst says nothing about the
+   * other 272 seats, so it is merged by position: an item that lands on an
+   * existing one replaces it, anything else is appended. Dropping the full
+   * frame instead was what left a capture with fewer than ten boxes.
+   */
+  function mergeInto(target, burst) {
+    function overlay(list, incoming) {
+      var out = list.slice();
+      for (var i = 0; i < incoming.length; i++) {
+        var item = incoming[i];
+        var replaced = false;
+        for (var j = 0; j < out.length; j++) {
+          if (near(out[j], item)) {
+            out[j] = item;
+            replaced = true;
+            break;
+          }
+        }
+        if (!replaced) out.push(item);
+      }
+      return out;
+    }
+    target.rects = overlay(target.rects, burst.rects);
+    target.texts = overlay(target.texts, burst.texts);
+    target.updatedAt = Date.now();
+    return target;
+  }
+
+  /**
+   * Close the burst in progress.
+   *
+   * A burst with enough seat numbers is a whole room: it replaces the frame
+   * outright, which is what keeps a pan or a showtime change from leaving two
+   * copies of the seating on top of each other. A burst without them is an
+   * incremental redraw and is painted onto the last full room.
    */
   function commit(rec) {
     var p = rec.pending;
     if (!p.rects.length && !p.texts.length) return false;
-    rec.frame = {
+
+    var seatTexts = seatTextCount(p);
+    var next = {
       index: rec.index,
       rects: p.rects,
       texts: p.texts,
       cleared: (rec.frame.cleared || 0) + 1,
       startedAt: p.startedAt,
+      seatTexts: seatTexts,
     };
+
+    if (seatTexts >= FULL_FRAME_MIN_TEXT) {
+      rec.lastFullFrame = next;
+      rec.frame = next;
+    } else if (rec.lastFullFrame) {
+      // Incremental: two selected seats, a hover, a minimap tick.
+      rec.frame = mergeInto(rec.lastFullFrame, next);
+      rec.frame.seatTexts = rec.lastFullFrame.seatTexts;
+    } else {
+      // Nothing full recorded yet: keep the partial burst so a slow first paint
+      // is not thrown away, and a later full burst will replace it.
+      rec.frame = next;
+    }
+
     rec.pending = newFrame({ index: rec.index });
     return true;
   }
@@ -666,6 +742,8 @@
     var out = [];
     for (var i = 0; i < canvases.length; i++) {
       var rec = canvases[i];
+      // A reset flag describes the canvas's history at the moment of the read;
+      // it is cleared once reported so a later capture does not repeat it.
       var canvas = rec.canvas;
       if (!canvas) continue;
       // Fold the frame in progress in, so a frame the page is still painting
@@ -679,8 +757,15 @@
         /* detached */
       }
       var frame = rec.frame;
+      var seatTexts = seatTextCount(frame);
+      var wasReset = rec.frameReset === true;
+      rec.frameReset = false;
       out.push({
         paintedAt: frame.startedAt,
+        /** Why the parser will or will not use this canvas. */
+        seatTexts: seatTexts,
+        accepted: seatTexts >= FULL_FRAME_MIN_TEXT,
+        reset: wasReset,
         index: rec.index,
         width: canvas.width || 0,
         height: canvas.height || 0,

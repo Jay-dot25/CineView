@@ -914,5 +914,157 @@ console.log("\nBMS header: the theatre is only the first field");
     M.theatreFromBms("INOX LEPL Vijayawada 11:10 AM"));
 }
 
+/* ------------------------------------------------------------------ */
+/* Incremental redraws: the 274 to 0 failure                           */
+/* ------------------------------------------------------------------ */
+
+console.log("\nincremental: a 2 seat selection repaint must not erase the room");
+{
+  const dom6 = new JSDOM(html, {
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+    url: "https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217",
+  });
+  const w6 = dom6.window;
+  const Ctx6 = installCanvas(w6);
+  w6.getComputedStyle = () => ({
+    backgroundColor: "rgb(250,250,250)",
+    color: "rgb(40,40,40)",
+    overflowY: "visible",
+    overflowX: "visible",
+    borderTopColor: "rgba(0,0,0,0)",
+    opacity: "1",
+    pointerEvents: "auto",
+  });
+  buildRail(w6);
+  w6.eval(read("bmsCanvasHook.js"));
+  w6.eval(read("metadata.js"));
+  w6.eval(read("bmsParser.js"));
+
+  const surface6 = makeCanvas(w6, Ctx6, { width: 1200, height: 900, cssWidth: 900, cssHeight: 675, top: 100, left: 40 });
+  const ctx6 = surface6.ctx;
+
+  /** Paint the whole room, recording where every seat box landed. */
+  function paintRoom(withClear) {
+    if (withClear) ctx6.clearRect(0, 0, 1200, 900);
+    ctx6.fillStyle = "rgb(250,250,250)";
+    ctx6.fillRect(0, 0, 1200, 900);
+    let y = 30;
+    const boxes = [];
+    ROWS.forEach((spec, i) => {
+      if (TIERS.some((t) => t.at === i)) {
+        ctx6.fillStyle = "rgb(40,40,40)";
+        ctx6.beginPath();
+        ctx6.fillText(TIERS.filter((t) => t.at === i)[0].text, 8, y + 10);
+        y += TIER_H;
+      }
+      if (spec.aisle) {
+        y += ROW_LABEL_H;
+        return;
+      }
+      ctx6.fillStyle = "rgb(90,90,90)";
+      ctx6.beginPath();
+      ctx6.fillText(spec.label, 8, y + SEAT * 0.7);
+      let col = spec.wing;
+      let number = 0;
+      spec.blocks.forEach((count, bi) => {
+        for (let k = 0; k < count; k++) {
+          number += 1;
+          const x = GUTTER + col * PITCH;
+          const st = styleFor(spec.label, number);
+          ctx6.fillStyle = st.fill;
+          ctx6.strokeStyle = st.stroke;
+          ctx6.beginPath();
+          ctx6.roundRect(x, y, SEAT, SEAT, 3);
+          ctx6.fill();
+          ctx6.stroke();
+          ctx6.fillStyle = st.text;
+          ctx6.beginPath();
+          ctx6.fillText(String(number), x + 6, y + SEAT * 0.7);
+          boxes.push({ row: spec.label, number, x, y });
+          col += 1;
+        }
+        if (bi < spec.blocks.length - 1) col += 2;
+      });
+      y += ROW_LABEL_H + 4;
+    });
+    return boxes;
+  }
+
+  const boxes = paintRoom(true);
+  const firstCapture = w6.__CineViewBmsHook.capture();
+  const firstParse = w6.__CineViewBmsParser.parse({ captured: firstCapture });
+  check("a full paint gives 274 seats", firstParse.summary.seats === 274, firstParse.summary.seats);
+
+  /* 100ms later: BMS repaints just the two seats the user clicked. No clear,
+     no background, two boxes and two numbers. */
+  const later = Date.now() + 100;
+  const realNow = Date.now;
+  Date.now = () => later;
+  const picked = boxes.filter((b) => b.row === "AA" && (b.number === 1 || b.number === 2));
+  picked.forEach((b) => {
+    ctx6.fillStyle = C.selected.fill;
+    ctx6.strokeStyle = C.selected.stroke;
+    ctx6.beginPath();
+    ctx6.roundRect(b.x, b.y, SEAT, SEAT, 3);
+    ctx6.fill();
+    ctx6.stroke();
+    ctx6.fillStyle = "rgb(255,255,255)";
+    ctx6.beginPath();
+    ctx6.fillText(String(b.number), b.x + 6, b.y + SEAT * 0.7);
+  });
+  Date.now = realNow;
+
+  const incrementalCapture = w6.__CineViewBmsHook.capture();
+  const incrementalParse = w6.__CineViewBmsParser.parse({ captured: incrementalCapture });
+  check("the room survives a 2 seat repaint", incrementalParse.summary.seats === 274, incrementalParse.summary.seats);
+  check("still 12 rows", incrementalParse.summary.rows === 12, incrementalParse.summary.rows);
+  const aa = incrementalParse.payload.rows.filter((r) => r.rowLabel === "AA")[0];
+  const statusOfAa = (n) => aa.seats.filter((s) => Number(s.label) === n)[0].status;
+  check("the clicked seat is now selected", statusOfAa(1) === "selected", statusOfAa(1));
+  check("the other clicked seat is now selected", statusOfAa(2) === "selected", statusOfAa(2));
+  check("no other seat changed", aa.seats.filter((s) => s.status === "selected").length === 2,
+    aa.seats.filter((s) => s.status === "selected").length);
+  check("a repaint of two seats does not add boxes",
+    incrementalCapture.canvases[0].rects.length === 274, incrementalCapture.canvases[0].rects.length);
+
+  /* A showtime switch: the SPA changes the URL and repaints the whole room. */
+  w6.history.pushState({}, "", "/movies/vija/seat-layout/ET00526400/CCTL/1749/20261217");
+  paintRoom(true);
+  const switched = w6.__CineViewBmsHook.capture();
+  const switchedParse = w6.__CineViewBmsParser.parse({ captured: switched });
+  check("a new showtime replaces the frame, never doubles it",
+    switchedParse.summary.seats === 274, switchedParse.summary.seats);
+  check("the new showtime has 12 rows", switchedParse.summary.rows === 12, switchedParse.summary.rows);
+  check("row Z appears exactly once",
+    switchedParse.payload.rows.filter((r) => r.rowLabel === "Z").length === 1);
+}
+
+console.log("\nzero seats: a structured answer, never a throw");
+{
+  const empty = win.__CineViewBmsParser.parse({ captured: { canvases: [] } });
+  check("no payload", empty.payload === null);
+  check("a reason is given", empty.reason === "no seats found", empty.reason);
+  check("diagnostics are present", !!empty.diagnostics);
+  check("diagnostics name the canvas count",
+    empty.diagnostics.rawBoxes === 0 && empty.diagnostics.canvasSeats === 0,
+    empty.diagnostics);
+
+  /* Nothing at all, not even a capture: the DOM path still has to answer. */
+  const nothing = win.__CineViewBmsParser.parse({ captured: null });
+  check("a missing capture is not a crash", !!nothing && nothing.payload === null);
+
+  const log = win.__CineViewBmsParser.logCapture;
+  check("the capture logger exists", typeof log === "function");
+  check("the logger does not throw on an empty capture", (() => {
+    try {
+      log("test", null, null);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  })());
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

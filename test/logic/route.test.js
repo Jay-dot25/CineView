@@ -326,6 +326,93 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       routes.siteOf(new URL("https://www.district.in/movies/seat-layout/1")) === "district");
   }
 
+  /* ---------------------------------------------------------------- */
+  console.log("\noverlay: a click always produces something visible");
+  {
+    const win = await makePage("https://www.district.in/movies/seat-layout/12345");
+    paintGrid(win, 6, 8);
+    await wait(900);
+    const fab = win.document.getElementById("cineview-3d-launch");
+    fab.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+
+    // The overlay is mounted and marked open synchronously, before the parse.
+    const overlay = win.document.querySelector(".cineview-overlay");
+    check("the overlay is in the document", !!overlay);
+    check("the overlay is marked open", !!win.document.querySelector(".cineview-overlay.cineview-open"));
+    check("it has a close button", !!win.document.querySelector(".cineview-close"));
+    check("it has a status line", !!win.document.querySelector(".cineview-bar-status"));
+    check("it has a loader", !!win.document.querySelector(".cineview-loader"));
+    check("the stylesheet pins it to the viewport", (() => {
+      const css = fs.readFileSync(path.join(__dirname, "..", "..", "extension/content.css"), "utf8");
+      const block = css.slice(css.indexOf(".cineview-overlay {"), css.indexOf(".cineview-overlay.cineview-open"));
+      return (
+        /position:\s*fixed\s*!important/.test(block) &&
+        /inset:\s*0\s*!important/.test(block) &&
+        /100dvh\s*!important/.test(block) &&
+        /z-index:\s*2147483647\s*!important/.test(block)
+      );
+    })());
+    check("the open state is a visible flex box", (() => {
+      const css = fs.readFileSync(path.join(__dirname, "..", "..", "extension/content.css"), "utf8");
+      const block = css.slice(css.indexOf(".cineview-overlay.cineview-open"));
+      return /display:\s*flex\s*!important/.test(block) && /visibility:\s*visible\s*!important/.test(block);
+    })());
+
+    // The frame never acknowledges in jsdom, so the layout is offered but not
+    // confirmed; the overlay must still be open and usable.
+    check("a layout with no acknowledgement keeps the overlay up",
+      !!win.document.querySelector(".cineview-overlay.cineview-open"));
+  }
+
+  {
+    /* The failing case: a seat-layout route whose grid has not painted. The
+       popup opens the overlay anyway, and the user must be told why it is
+       empty rather than left with a blank frame. */
+    const win = await makePage("https://www.district.in/movies/seat-layout/99999");
+    await wait(300);
+    win.__listener({ type: "CINEVIEW_OPEN_OVERLAY" }, null, () => {});
+    await wait(600);
+    const err = win.document.querySelector(".cineview-error");
+    check("an error surface exists", !!err);
+    check("the overlay is still open after a failed scan",
+      !!win.document.querySelector(".cineview-overlay.cineview-open"));
+    check("the error is shown", err && err.hidden === false);
+    check("the error explains itself", !!win.document.querySelector(".cineview-error-detail"));
+    check("it carries diagnostic counts", !!win.document.querySelector(".cineview-counts"));
+    check("it offers a Retry Scan", (() => {
+      const retry = win.document.querySelector(".cineview-retry");
+      return retry && /Retry Scan/.test(retry.textContent || "");
+    })());
+
+    // Close works from the bar.
+    win.document.querySelector(".cineview-close").dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+    await wait(50);
+    check("the close button closes the overlay",
+      !win.document.querySelector(".cineview-overlay.cineview-open"));
+  }
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nmessaging: no listener promises a reply it never sends");
+  {
+    const contentSrc = fs.readFileSync(path.join(__dirname, "..", "..", "extension/content.js"), "utf8");
+    const backgroundSrc = fs.readFileSync(path.join(__dirname, "..", "..", "extension/background.js"), "utf8");
+    check("content.js returns false on every path",
+      !/return true;\s*\/\//.test(contentSrc) && contentSrc.indexOf("addListener") >= 0);
+    check("content.js answers every branch it can be sent",
+      /Unknown message/.test(contentSrc) && /sendResponse\(\{ ok: false, error: String\(err\) \}\)/.test(contentSrc));
+    check("background.js answers exactly once per request",
+      /answered/.test(backgroundSrc) && /return true; \/\/ this handler is the asynchronous one/.test(backgroundSrc));
+
+    // The listener really does answer synchronously when driven directly.
+    const win = await makePage("https://www.district.in/movies/seat-layout/12345");
+    let reply = null;
+    const returned = win.__listener({ type: "CINEVIEW_CLOSE_OVERLAY" }, null, (r) => {
+      reply = r;
+    });
+    check("a known message is answered in the same turn", reply && reply.ok === true, reply);
+    check("and the listener does not keep the channel open", returned === false, returned);
+  }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })();

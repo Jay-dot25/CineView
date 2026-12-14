@@ -113,6 +113,16 @@
     open: false,
     observer: null,
     routeTimer: null,
+    /** Overlay chrome, kept so a status or an error can be shown in place. */
+    loader: null,
+    loaderText: null,
+    errorEl: null,
+    statusEl: null,
+    /** Handshake bookkeeping. */
+    frameLoaded: false,
+    loadTimer: null,
+    ackTimer: null,
+    scanCount: 0,
   };
 
   /* ------------------------------------------------------------------ */
@@ -337,56 +347,85 @@
   /**
    * Open the viewer. This is the ONLY entry point, and both callers are user
    * actions: the button click and the popup's "Open 3D View".
+   *
+   * The rule here is that a click always produces something visible. The
+   * overlay mounts and paints before a single seat is parsed, so a slow canvas
+   * capture, a parse that finds nothing, or a viewer that never answers all end
+   * in a readable message inside the overlay rather than in silence.
    */
   function openOverlay(forceFresh) {
     if (forceFresh) state.parsed = null;
-    var site = currentSite();
-    var live = parseNow();
-
-    if (site === "bookmyshow") {
-      // One frame out, so the capture request can be answered before the
-      // overlay appears; the button press is the only reason we ask at all.
-      var opened = beginOverlay();
-      parseFull(function (full) {
-        if (full) {
-          deliver(full);
-        } else {
-          if (opened) closeOverlay();
-          flashNoLayout();
-        }
-      });
-      void live;
-      return opened;
-    }
-
-    if (!live) {
-      flashNoLayout();
-      return false;
-    }
     beginOverlay();
-    deliver(live);
+    runScan(false);
     return true;
   }
 
-  /** Build and reveal the overlay. No parsing happens here. */
+  /** Mount, show, and start the connection watchdog. */
   function beginOverlay() {
-    if (!state.host) buildOverlay();
+    if (!state.host || !state.host.isConnected) {
+      destroyOverlay();
+      buildOverlay();
+    }
     state.host.classList.add("cineview-open");
     state.open = true;
     document.documentElement.classList.add("cineview-locked");
-    return true;
+    // A visible loading state, immediately.
+    setStatus("loading", "Reading the seat map");
+    showError(null);
+    armViewerWatchdog();
+  }
+
+  /**
+   * The whole scan, in the order the user experiences it: parse, report, then
+   * hand the layout to the viewer.
+   */
+  function runScan(isRescan) {
+    setScanning(true);
+    var started = Date.now();
+    parseFull(function (result) {
+      state.scanCount += 1;
+      var elapsed = Date.now() - started;
+      setScanning(false);
+
+      if (!result || !result.payload) {
+        var d = (result && result.diagnostics) || {};
+        showError({
+          title: "No seat grid found on this page",
+          detail:
+            "CineView looked for the seat map and found nothing to read. " +
+            (result && result.reason ? "Reason: " + result.reason + ". " : "") +
+            "The page may still be loading, or this showtime may not have a map yet.",
+          counts: [
+            ["Seats in the page", String(d.domSeats || 0)],
+            ["Boxes captured", String(d.rawBoxes || 0)],
+            ["Numbers captured", String(d.rawTexts || 0)],
+            ["Rows found", String(d.rows || 0)],
+            ["Scan time", elapsed + " ms"],
+          ],
+        });
+        return;
+      }
+
+      setStatus("loading", "Building the 3D auditorium");
+      deliver(result, isRescan);
+    });
   }
 
   /** Hand a parse to the viewer, now or as soon as the frame is ready. */
-  function deliver(live) {
+  function deliver(live, isRescan) {
     if (!live) return;
     state.parsed = live;
     state.seatActions = live.seatActions || state.seatActions;
+    var summary = live.summary || {};
+    setStatus(
+      "loading",
+      "Building the 3D auditorium: " + (summary.rows || 0) + " rows, " + (summary.seats || 0) + " seats"
+    );
+    // Regardless of handshake state, the retry loop below will land this; but if
+    // the viewer is already talking, send at once to avoid a visible delay.
     if (state.ready) {
-      sendWithCache(live);
+      sendWithCache(live, isRescan);
     } else {
-      // The iframe announces readiness on its own schedule; hold the parse and
-      // resolve the cache in `onViewerMessage`.
       state.pending = live;
     }
   }
@@ -400,7 +439,8 @@
    * "Saved layout" badge.
    */
   function sendWithCache(live, rescan) {
-    var payload = live.payload;
+    var payload = live && live.payload;
+    if (!payload) return;
     var cache = window.__CineViewCache;
     var fresh = {
       type: "CINEVIEW_LOAD_LAYOUT",
@@ -454,6 +494,10 @@
     });
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Overlay chrome                                                      */
+  /* ------------------------------------------------------------------ */
+
   function buildOverlay() {
     var host = document.createElement("div");
     host.className = "cineview-overlay";
@@ -470,21 +514,65 @@
     var panel = document.createElement("div");
     panel.className = "cineview-panel";
 
+    /* The close control exists before anything else in the panel, so there is
+       always a way out, even when the viewer never loads. */
+    var bar = document.createElement("div");
+    bar.className = "cineview-bar";
+
+    var title = document.createElement("span");
+    title.className = "cineview-bar-title";
+    title.textContent = "CineView 3D";
+    bar.appendChild(title);
+
+    var status = document.createElement("span");
+    status.className = "cineview-bar-status";
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    bar.appendChild(status);
+
+    var close = document.createElement("button");
+    close.type = "button";
+    close.className = "cineview-close";
+    close.setAttribute("aria-label", "Close the 3D view");
+    close.title = "Close";
+    close.innerHTML =
+      '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" ' +
+      'stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">' +
+      '<path d="M6 6l12 12M18 6L6 18"/></svg>';
+    close.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeOverlay();
+    });
+    bar.appendChild(close);
+    panel.appendChild(bar);
+
     var iframe = document.createElement("iframe");
     iframe.className = "cineview-iframe";
     iframe.title = "CineView 3D seat map";
     iframe.allow = "autoplay; fullscreen";
-    iframe.src = state.viewerUrl;
     panel.appendChild(iframe);
 
     var loader = document.createElement("div");
     loader.className = "cineview-loader";
-    loader.textContent = "Opening the 3D auditorium";
+    var spinner = document.createElement("span");
+    spinner.className = "cineview-spinner";
+    spinner.setAttribute("aria-hidden", "true");
+    var loaderText = document.createElement("span");
+    loaderText.className = "cineview-loader-text";
+    loaderText.textContent = "Opening the 3D auditorium";
+    loader.appendChild(spinner);
+    loader.appendChild(loaderText);
     panel.appendChild(loader);
 
-    iframe.addEventListener("load", function () {
-      loader.classList.add("cineview-loader-hidden");
-    });
+    /* The error surface lives inside the overlay and replaces the loader when
+       something goes wrong. It is never a silent failure and never a silent
+       close. */
+    var error = document.createElement("div");
+    error.className = "cineview-error";
+    error.setAttribute("role", "alert");
+    error.hidden = true;
+    panel.appendChild(error);
 
     host.appendChild(backdrop);
     host.appendChild(panel);
@@ -492,12 +580,200 @@
 
     state.host = host;
     state.iframe = iframe;
+    state.loader = loader;
+    state.loaderText = loaderText;
+    state.errorEl = error;
+    state.statusEl = status;
+
+    iframe.addEventListener("load", function () {
+      // The frame exists and has navigated. Whether /embed is reachable is a
+      // separate question, answered by the watchdog and by CINEVIEW_ACK.
+      state.frameLoaded = true;
+      onFrameLoaded();
+    });
 
     window.addEventListener("message", onViewerMessage);
     document.addEventListener("keydown", function (e) {
       // Escape closes, and only Escape. No autoplay, no focus stealing.
       if (e.key === "Escape" && state.open) closeOverlay();
     });
+
+    // Start loading the viewer only now that the chrome is in the document, so
+    // a slow navigation never holds up the visible overlay.
+    iframe.src = state.viewerUrl;
+  }
+
+  function setStatus(kind, text) {
+    if (state.statusEl) state.statusEl.textContent = text || "";
+    if (state.loaderText) state.loaderText.textContent = text || "";
+    if (state.loader) {
+      state.loader.classList.toggle("cineview-loader-hidden", kind === "done");
+    }
+  }
+
+  function setScanning(scanning) {
+    var retry = state.errorEl && state.errorEl.querySelector(".cineview-retry");
+    if (retry) {
+      retry.disabled = scanning;
+      retry.textContent = scanning ? "Scanning" : "Retry Scan";
+    }
+  }
+
+  /** Show, or clear, the inline error with its counts and its Retry button. */
+  function showError(info) {
+    if (!state.errorEl) return;
+    var el = state.errorEl;
+    el.textContent = "";
+    if (!info) {
+      el.hidden = true;
+      return;
+    }
+    var head = document.createElement("p");
+    head.className = "cineview-error-title";
+    head.textContent = info.title;
+    el.appendChild(head);
+
+    var detail = document.createElement("p");
+    detail.className = "cineview-error-detail";
+    detail.textContent = info.detail;
+    el.appendChild(detail);
+
+    if (info.counts && info.counts.length) {
+      var dl = document.createElement("dl");
+      dl.className = "cineview-counts";
+      info.counts.forEach(function (pair) {
+        var dt = document.createElement("dt");
+        dt.textContent = pair[0];
+        var dd = document.createElement("dd");
+        dd.textContent = pair[1];
+        dl.appendChild(dt);
+        dl.appendChild(dd);
+      });
+      el.appendChild(dl);
+    }
+
+    var actions = document.createElement("div");
+    actions.className = "cineview-error-actions";
+
+    var retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "cineview-retry";
+    retry.textContent = "Retry Scan";
+    retry.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      showError(null);
+      state.parsed = null;
+      state.scanCount = 0;
+      if (state.iframe && !state.frameLoaded) {
+        // The viewer itself never came up: reload the frame before retrying.
+        state.frameLoaded = false;
+        state.ready = false;
+        state.iframe.src = state.viewerUrl;
+      }
+      beginOverlay();
+      runScan(true);
+    });
+    actions.appendChild(retry);
+
+    var dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "cineview-dismiss";
+    dismiss.textContent = "Close";
+    dismiss.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      closeOverlay();
+    });
+    actions.appendChild(dismiss);
+
+    el.appendChild(actions);
+    el.hidden = false;
+    if (state.loader) state.loader.classList.add("cineview-loader-hidden");
+    if (state.statusEl) state.statusEl.textContent = "Something went wrong";
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Viewer connection                                                   */
+  /* ------------------------------------------------------------------ */
+
+  var VIEWER_LOAD_TIMEOUT = 5000;
+  var ACK_RETRY_MS = 300;
+  var ACK_RETRY_FOR = 3000;
+
+  function clearViewerTimers() {
+    if (state.loadTimer) clearTimeout(state.loadTimer);
+    state.loadTimer = null;
+    if (state.ackTimer) clearInterval(state.ackTimer);
+    state.ackTimer = null;
+  }
+
+  /** Give the frame five seconds to prove it reached the viewer. */
+  function armViewerWatchdog() {
+    clearViewerTimers();
+    state.loadTimer = setTimeout(function () {
+      if (!state.open || state.ready) return;
+      showError({
+        title: "The 3D viewer did not respond",
+        detail:
+          "This overlay embeds " + state.viewerUrl + " and it did not answer within five seconds. " +
+          "Start the CineView app, check the viewer address in the extension popup, then retry.",
+        counts: [
+          ["Viewer address", state.viewerUrl],
+          ["Frame loaded", state.frameLoaded ? "yes" : "no"],
+          ["Handshake", state.ready ? "done" : "waiting"],
+        ],
+      });
+    }, VIEWER_LOAD_TIMEOUT);
+  }
+
+  /**
+   * The frame navigated. Keep asking it to acknowledge until it does.
+   *
+   * The race this closes: the viewer announces readiness as soon as it mounts,
+   * which can be before this script has attached its message listener, and the
+   * host's first post can land before the viewer's listener exists. So the host
+   * re-sends the pending layout every 300ms for three seconds, and stops the
+   * moment `CINEVIEW_ACK` arrives.
+   */
+  function onFrameLoaded() {
+    clearViewerTimers();
+    state.ready = false;
+    var started = Date.now();
+    var attempts = 0;
+
+    function pump() {
+      if (!state.open) {
+        if (state.ackTimer) clearInterval(state.ackTimer);
+        state.ackTimer = null;
+        return;
+      }
+      attempts++;
+      // A ping asks the viewer to re-announce; the layout itself follows the
+      // instant it does, and is also sent here in case it already has.
+      sendRaw({ type: "CINEVIEW_PING" });
+      if (state.pending) sendWithCache(state.pending);
+      if (Date.now() - started > ACK_RETRY_FOR) {
+        if (state.ackTimer) clearInterval(state.ackTimer);
+        state.ackTimer = null;
+        if (!state.ready && state.open) {
+          showError({
+            title: "The 3D viewer is not answering",
+            detail:
+              "The frame loaded but never acknowledged the seat map. The app at " +
+              state.viewerUrl +
+              " may be down, or the extension may need the tab reloaded.",
+            counts: [
+              ["Viewer address", state.viewerUrl],
+              ["Handshake attempts", String(attempts)],
+              ["Seats parsed", String((state.parsed && state.parsed.summary && state.parsed.summary.seats) || 0)],
+            ],
+          });
+        }
+      }
+    }
+
+    pump();
+    if (!state.ackTimer) state.ackTimer = setInterval(pump, ACK_RETRY_MS);
   }
 
   function closeOverlay() {
@@ -508,13 +784,19 @@
 
   function destroyOverlay() {
     closeOverlay();
+    clearViewerTimers();
     if (state.host && state.host.parentNode) {
       state.host.parentNode.removeChild(state.host);
     }
     state.host = null;
     state.iframe = null;
+    state.loader = null;
+    state.loaderText = null;
+    state.errorEl = null;
+    state.statusEl = null;
     state.ready = false;
     state.pending = null;
+    state.frameLoaded = false;
   }
 
   function flashNoLayout() {
@@ -530,9 +812,19 @@
   /* Viewer <-> page messages                                            */
   /* ------------------------------------------------------------------ */
 
+  /** Post any message to the viewer frame. */
+  function sendRaw(bundle) {
+    if (!state.iframe || !state.iframe.contentWindow) return false;
+    try {
+      state.iframe.contentWindow.postMessage(bundle, "*");
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   function sendLayout(bundle) {
-    if (!state.iframe || !state.iframe.contentWindow) return;
-    state.iframe.contentWindow.postMessage(bundle, "*");
+    return sendRaw(bundle);
   }
 
   function onViewerMessage(event) {
@@ -543,14 +835,38 @@
 
     if (data.type === "CINEVIEW_EMBED_READY") {
       state.ready = true;
+      if (state.ackTimer) {
+        clearInterval(state.ackTimer);
+        state.ackTimer = null;
+      }
+      if (state.loadTimer) {
+        clearTimeout(state.loadTimer);
+        state.loadTimer = null;
+      }
       if (state.pending) {
         sendWithCache(state.pending);
         state.pending = null;
-      } else if (state.open) {
+      } else if (state.open && state.parsed) {
         // Re-announced after a reload inside the frame: resend the live map.
-        var live = parseNow();
-        if (live) sendWithCache(live);
+        sendWithCache(state.parsed);
       }
+      return;
+    }
+
+    /* The viewer confirming it accepted a layout. This is what stops the retry
+       loop, and what lets the loading state clear with confidence. */
+    if (data.type === "CINEVIEW_ACK") {
+      state.ready = true;
+      if (state.ackTimer) {
+        clearInterval(state.ackTimer);
+        state.ackTimer = null;
+      }
+      if (state.loadTimer) {
+        clearTimeout(state.loadTimer);
+        state.loadTimer = null;
+      }
+      showError(null);
+      setStatus("done", "");
       return;
     }
 
@@ -563,8 +879,7 @@
       // The user asked for a fresh parse. Force a new one and re-send it as a
       // rescan, so the viewer keeps their selection and only refreshes status.
       state.parsed = null;
-      var fresh = parseNow();
-      if (fresh) sendWithCache(fresh, true);
+      runScan(true);
       return;
     }
   }
@@ -718,35 +1033,55 @@
   /* Popup / service-worker requests                                     */
   /* ------------------------------------------------------------------ */
 
+  /**
+   * Service-worker requests.
+   *
+   * Every reply here is synchronous, so the listener returns `false` on every
+   * path. Returning `true` promises an asynchronous response, and Chrome logs
+   * "a listener indicated an asynchronous response by returning true, but the
+   * message channel closed" the moment the reply does not arrive in the same
+   * turn. `false` plus an immediate `sendResponse` is the contract this file
+   * keeps, and the try/catch means a failure still answers.
+   */
   try {
     chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
-      if (!msg) return false;
-
-      if (msg.type === "CINEVIEW_OPEN_OVERLAY") {
-        if (!onSeatRoute()) {
-          sendResponse({
-            ok: false,
-            error:
-              routeReason() === "bookmyshow-listing"
-                ? "Open a seat-layout page on bookmyshow.com first."
-                : routeReason() === "district-listing"
-                ? "Open a seat-layout page on district.in first."
-                : "Open a seat-layout page, or the local test page, first.",
-          });
+      if (!msg || !msg.type) return false;
+      try {
+        if (msg.type === "CINEVIEW_OPEN_OVERLAY") {
+          if (!onSeatRoute()) {
+            sendResponse({
+              ok: false,
+              error:
+                routeReason() === "bookmyshow-listing"
+                  ? "Open a seat-layout page on bookmyshow.com first."
+                  : routeReason() === "district-listing"
+                  ? "Open a seat-layout page on district.in first."
+                  : "Open a seat-layout page, or the local test page, first.",
+            });
+            return false;
+          }
+          state.parsed = null; // the page may have moved on
+          var ok = openOverlay(true);
+          sendResponse(ok ? { ok: true } : { ok: false, error: "No seat grid found." });
           return false;
         }
-        state.parsed = null; // the page may have moved on
-        var ok = openOverlay(true);
-        sendResponse(ok ? { ok: true } : { ok: false, error: "No seat grid found." });
-        return false;
-      }
 
-      if (msg.type === "CINEVIEW_CLOSE_OVERLAY") {
-        closeOverlay();
-        sendResponse({ ok: true });
-        return false;
-      }
+        if (msg.type === "CINEVIEW_CLOSE_OVERLAY") {
+          closeOverlay();
+          sendResponse({ ok: true });
+          return false;
+        }
 
+        if (msg.type === "CINEVIEW_RESCAN") {
+          if (onSeatRoute()) runScan(true);
+          sendResponse({ ok: onSeatRoute() });
+          return false;
+        }
+
+        sendResponse({ ok: false, error: "Unknown message" });
+      } catch (err) {
+        sendResponse({ ok: false, error: String(err) });
+      }
       return false;
     });
   } catch (e) {
@@ -795,6 +1130,9 @@
     requestCanvasCapture: requestCanvasCapture,
     applyToggle: applyToggle,
     mergeStatuses: mergeStatuses,
+    runScan: runScan,
+    openOverlay: openOverlay,
+    showError: showError,
     clickCanvasAt: clickCanvasAt,
     state: state,
   };

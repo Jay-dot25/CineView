@@ -1052,7 +1052,43 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /* 9. Parse                                                            */
+  /* 9. Diagnostics                                                      */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * One `console.info` line about a capture, whether or not it produced seats.
+   *
+   * Debugging a live site through a screenshot of a console is miserable enough
+   * without silence. When a parse returns nothing, this is the only artefact
+   * that says why: how many canvases were seen, their sizes, how many boxes and
+   * texts each held, and which one was chosen.
+   */
+  function logCapture(prefix, captured, chosen) {
+    var canvases = (captured && captured.canvases) || [];
+    var survey = canvases.map(function (c) {
+      var seatTexts = 0;
+      for (var i = 0; i < (c.texts || []).length; i++) {
+        if (c.texts[i].kind === "seat") seatTexts++;
+      }
+      var accepted = chosen ? c.index === chosen.canvas.index : false;
+      return (
+        "#" + c.index +
+        " " + (c.width || 0) + "x" + (c.height || 0) +
+        " boxes=" + ((c.rects || []).length) +
+        " texts=" + ((c.texts || []).length) +
+        " seatTexts=" + seatTexts +
+        (accepted ? " ACCEPTED" : seatTexts < 10 ? " rejected: too few numbers" : " rejected: not the largest")
+      );
+    });
+    try {
+      console.info("[CineView 3D BMS]", prefix, "canvases=" + canvases.length, survey.join(" | "));
+    } catch (e) {
+      /* a missing console is never a parse failure */
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 10. Parse                                                           */
   /* ------------------------------------------------------------------ */
 
   /**
@@ -1069,6 +1105,7 @@
 
     var domSeats = collectDomSeats();
     var primary = choosePrimaryCanvas(captured);
+    logCapture("scan", captured, primary);
     /* The rail is only read when the parse will actually use the DOM, or as a
        last-resort label source for a capture that drew no labels of its own. */
     var railLabels = [];
@@ -1155,6 +1192,19 @@
     }
 
     if (!seats.length) {
+      diagnostics.reason = "no seats found";
+      try {
+        console.info(
+          "[CineView 3D BMS] no seats:",
+          "domSeats=" + diagnostics.domSeats,
+          "canvasBoxes=" + diagnostics.rawBoxes,
+          "canvasTexts=" + (diagnostics.rawTexts || 0),
+          "orphanNumbers=" + diagnostics.orphanNumbers,
+          "captured=" + (captured && captured.canvases ? captured.canvases.length : 0)
+        );
+      } catch (e) {
+        /* ignore */
+      }
       return { payload: null, summary: null, reason: "no seats found", diagnostics: diagnostics };
     }
 
@@ -1163,6 +1213,12 @@
       return r.seats.length >= 2;
     });
     if (!rows.length) {
+      diagnostics.reason = "no rows found";
+      try {
+        console.info("[CineView 3D BMS] no rows:", "seats=" + seats.length);
+      } catch (e) {
+        /* ignore */
+      }
       return { payload: null, summary: null, reason: "no rows found", diagnostics: diagnostics };
     }
 
@@ -1171,6 +1227,12 @@
 
     var bundle = buildPayload(rows, { meta: info, tiers: tiers, source: source });
     if (!bundle) {
+      diagnostics.reason = "payload empty";
+      try {
+        console.info("[CineView 3D BMS] empty payload:", "rows=" + rows.length);
+      } catch (e) {
+        /* ignore */
+      }
       return { payload: null, summary: null, reason: "payload empty", diagnostics: diagnostics };
     }
 
@@ -1229,6 +1291,7 @@
     parseTierText: parseTierText,
     groupRows: groupRows,
     assignColumns: assignColumns,
+    logCapture: logCapture,
     _internals: {
       collectDomSeats: collectDomSeats,
       readRailLabels: readRailLabels,

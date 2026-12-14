@@ -26,8 +26,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body>{children}</body>
+    /* Browser extensions inject attributes into <html> and <body> before React
+       hydrates (Grammarly's `data-new-gr-c-s-check-loaded`, for one), and Next
+       then reports a hydration mismatch it cannot fix. The mismatch is not ours
+       and is harmless, so it is silenced at the two elements that receive it. */
+    <html lang="en" suppressHydrationWarning>
+      <body suppressHydrationWarning>{children}</body>
     </html>
   );
 }

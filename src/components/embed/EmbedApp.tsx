@@ -10,6 +10,7 @@ import { useBookingStore } from "@/store/useBookingStore";
 import { screeningFromPayload } from "@/embed/embedScreening";
 import {
   isLoadLayoutMessage,
+  MSG_ACK,
   MSG_READY,
   MSG_SEAT_TOGGLED,
   MSG_TOGGLE_SEAT,
@@ -104,6 +105,13 @@ export default function EmbedApp() {
           rescan: meta.rescan === true,
           cached: meta.layoutSource === "cached",
         });
+        /* Acknowledge, so the host stops its retry loop and can clear its
+           loading state on evidence rather than on a timer. */
+        const ack = { type: MSG_ACK };
+        window.parent?.postMessage(ack, "*");
+        if (window.top && window.top !== window.parent) {
+          window.top.postMessage(ack, "*");
+        }
         return;
       }
 
