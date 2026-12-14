@@ -149,6 +149,13 @@ export default function ViewerShell({
             effectiveMobile === "map" ? "max-md:hidden" : ""
           }`}
         >
+          {/* On a phone the HUD floats over the canvas. A spacer keeps the top
+              of the auditorium clear of it without moving the canvas, so the
+              screen and the rows below it stay unobstructed. */}
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 top-0 z-0 h-[52px] md:hidden"
+          />
           {children}
         </div>
 

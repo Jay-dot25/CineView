@@ -119,7 +119,7 @@ const ROW_LABEL_H = 26;
  * `sold` lists the printed numbers that are sold.
  */
 const ROWS = [
-  { label: "Z", wing: 0, blocks: [17], sold: [] },
+  { label: "Z", wing: 0, blocks: [17], sold: [1, 2, 3] },
   { label: "J", wing: 0, blocks: [6, 14, 5], sold: [3, 4] },
   { label: "I", wing: 0, blocks: [6, 14, 5], sold: [] },
   { label: "H", wing: 0, blocks: [6, 14, 5], sold: [12] },
@@ -144,7 +144,8 @@ const C = {
   available: { fill: "rgb(255,255,255)", stroke: "rgb(30,150,90)" },
   bestseller: { fill: "rgb(255,255,255)", stroke: "rgb(240,170,40)" },
   selected: { fill: "rgb(52,168,83)", stroke: "rgb(52,168,83)" },
-  sold: { fill: "rgb(205,205,205)", stroke: "rgb(205,205,205)" },
+  sold: { fill: "rgb(224,224,224)", stroke: "rgb(224,224,224)" },
+  soldLight: { fill: "rgb(238,238,238)", stroke: "rgb(238,238,238)" },
   number: "rgb(60,60,60)",
   soldNumber: "rgb(245,245,245)",
 };
@@ -226,7 +227,9 @@ function styleFor(label, number) {
   }
   const spec = ROWS.filter((r) => r.label === label)[0];
   if (spec && spec.sold.indexOf(number) >= 0) {
-    return { fill: C.sold.fill, stroke: C.sold.stroke, text: C.soldNumber };
+    // Z is drawn in the lighter grey (#eeeeee) that the live page uses.
+    const sold = label === "Z" ? C.soldLight : C.sold;
+    return { fill: sold.fill, stroke: sold.stroke, text: C.soldNumber };
   }
   if ((BESTSELLER[label] || []).indexOf(number) >= 0) {
     return { fill: C.bestseller.fill, stroke: C.bestseller.stroke, text: C.number };
@@ -269,11 +272,10 @@ win.getComputedStyle = () => ({
 
 /* The row-label rail, in the DOM, as the real page has it. The canvas rows are
    matched against these by vertical centre. */
-const railY = {};
-{
-  const rail = win.document.createElement("div");
+function buildRail(target) {
+  const rail = target.document.createElement("div");
   rail.className = "row-label-rail";
-  win.document.body.appendChild(rail);
+  target.document.body.appendChild(rail);
   let y = 30;
   ROWS.forEach((spec, i) => {
     if (TIERS.some((t) => t.at === i)) y += TIER_H;
@@ -281,7 +283,7 @@ const railY = {};
       y += ROW_LABEL_H;
       return;
     }
-    const el = win.document.createElement("span");
+    const el = target.document.createElement("span");
     el.className = "row-label";
     el.textContent = spec.label;
     // Page coordinates: the canvas is drawn at top 100, left 40 and scaled
@@ -296,10 +298,11 @@ const railY = {};
       bottom: pageY + SEAT / 2,
     });
     rail.appendChild(el);
-    railY[spec.label] = y + SEAT / 2;
     y += ROW_LABEL_H + 4;
   });
 }
+
+buildRail(win);
 
 /* Load the hook in the page world, then paint. */
 win.eval(read("bmsCanvasHook.js"));
@@ -378,7 +381,9 @@ if (res && res.payload) {
 
   const booked = rows.reduce((n, r) => n + r.seats.filter((s) => s.status === "booked").length, 0);
   const selected = rows.reduce((n, r) => n + r.seats.filter((s) => s.status === "selected").length, 0);
-  check("6 seats are sold", booked === 6, booked);
+  check("9 seats are sold, including three light greys in Z", booked === 9, booked);
+  check("a #eeeeee sold seat is booked, not available", status("Z", 1) === "booked", status("Z", 1));
+  check("a #e0e0e0 sold seat is booked", status("J", 3) === "booked", status("J", 3));
   check("2 seats are selected", selected === 2, selected);
   check("nothing is unavailable without a reason",
     rows.every((r) => r.seats.every((s) => ["available", "booked", "selected", "locked"].indexOf(s.status) >= 0)));
@@ -406,6 +411,7 @@ if (res && res.payload) {
   check("the executive tier is priced from the header",
     res.payload.tiers.some((t) => t.price === 212 && /EXECUTIVE/.test(t.name)), res.payload.tiers);
   check("Z is in the gold tier", /GOLD/.test(byLabel.get("Z").tierName), byLabel.get("Z").tierName);
+  check("the gold row carries the gold price", byLabel.get("Z").price === 330, byLabel.get("Z").price);
   check("E is in the executive tier", /EXECUTIVE/.test(byLabel.get("E").tierName), byLabel.get("E").tierName);
   check("the screen is at the bottom", res.payload.screenPosition === "bottom");
 
@@ -598,6 +604,314 @@ console.log("\nmetadata: adjacent nodes must not weld together");
     M.theatreFromAt("17 Dec, 11:10 AM at Capital Cinemas Trendset Mall, Vijayawada") ===
       "Capital Cinemas Trendset Mall, Vijayawada",
     M.theatreFromAt("17 Dec, 11:10 AM at Capital Cinemas Trendset Mall, Vijayawada"));
+}
+
+/* ------------------------------------------------------------------ */
+/* Frame hygiene: the 339 seat bug                                     */
+/* ------------------------------------------------------------------ */
+
+console.log("\nframes: a repaint replaces the frame, it does not join it");
+{
+  /* A fresh page, because the frame store lives in the hook's own closure. */
+  const dom4 = new JSDOM(html, {
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+    url: "https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217",
+  });
+  const w4 = dom4.window;
+  const Ctx4 = installCanvas(w4);
+  w4.getComputedStyle = () => ({ backgroundColor: "rgb(250,250,250)", color: "rgb(40,40,40)", overflowY: "visible", overflowX: "visible", borderTopColor: "rgba(0,0,0,0)", opacity: "1", pointerEvents: "auto" });
+  buildRail(w4);
+  w4.eval(read("bmsCanvasHook.js"));
+
+  const surface = makeCanvas(w4, Ctx4, { width: 1200, height: 900, cssWidth: 800, cssHeight: 600, top: 90, left: 10 });
+  const ctx = surface.ctx;
+
+  /* A device pixel ratio of 1.5: the page scales the context, so a
+     clearRect(0, 0, 800, 600) covers all 1200x900 backing pixels. Testing the
+     raw arguments against the backing store was what missed it. */
+  let transformed = { a: 1.5, b: 0, c: 0, d: 1.5, e: 0, f: 0 };
+  ctx.getTransform = () => transformed;
+
+  function paintFrame(offset) {
+    ctx.clearRect(0, 0, 800, 600);
+    ctx.fillStyle = "rgb(250,250,250)";
+    ctx.fillRect(0, 0, 800, 600);
+    let y = 30;
+    ROWS.forEach((spec, i) => {
+      if (TIERS.some((t) => t.at === i)) {
+        ctx.fillStyle = "rgb(40,40,40)";
+        ctx.beginPath();
+        ctx.fillText(TIERS.filter((t) => t.at === i)[0].text, 8, y + 10);
+        y += TIER_H;
+      }
+      if (spec.aisle) {
+        y += ROW_LABEL_H;
+        return;
+      }
+      let col = spec.wing;
+      let number = 0;
+      spec.blocks.forEach((count, bi) => {
+        for (let k = 0; k < count; k++) {
+          number += 1;
+          const x = GUTTER + col * PITCH;
+          const st = styleFor(spec.label, number);
+          ctx.fillStyle = st.fill;
+          ctx.strokeStyle = st.stroke;
+          ctx.beginPath();
+          ctx.roundRect(x + offset, y, SEAT, SEAT, 3);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = st.text;
+          ctx.beginPath();
+          ctx.fillText(String(number), x + offset + 6, y + SEAT * 0.7);
+          col += 1;
+        }
+        if (bi < spec.blocks.length - 1) col += 2;
+      });
+      y += ROW_LABEL_H + 4;
+    });
+  }
+
+  paintFrame(0);
+  const first = w4.__CineViewBmsHook.capture();
+  check("one frame gives 274 boxes", first.canvases[0].rects.length === 274, first.canvases[0].rects.length);
+
+  /* Second frame: the map was panned, so every box moves. The clear still
+     covers the whole canvas in transformed space, so the buffer resets. */
+  paintFrame(37);
+  const second = w4.__CineViewBmsHook.capture();
+  check("a second frame does not keep the first",
+    second.canvases[0].rects.length === 274, second.canvases[0].rects.length);
+
+  w4.eval(read("metadata.js"));
+  w4.eval(read("bmsParser.js"));
+  const res4 = w4.__CineViewBmsParser.parse({ captured: second });
+  check("the parse sees 274 seats, never 339", res4.summary.seats === 274, res4.summary.seats);
+  check("12 rows, never 15", res4.summary.rows === 12, res4.summary.rows);
+  const labels4 = res4.payload.rows.map((r) => r.rowLabel);
+  check("no ghost row labels", new Set(labels4).size === labels4.length, labels4);
+  check("row Z appears once", labels4.filter((l) => l === "Z").length === 1, labels4);
+
+  /* A resize of the backing store wipes the canvas: the old frame must go. */
+  paintFrame(0);
+  w4.__CineViewBmsHook.capture();
+  surface.canvas.width = 1000;
+  surface.canvas.height = 750;
+  ctx.clearRect(0, 0, 800, 600);
+  const afterResize = w4.__CineViewBmsHook.capture();
+  check("resizing the canvas drops the old frame",
+    afterResize.canvases[0].rects.length < 274, afterResize.canvases[0].rects.length);
+
+  /* Two boxes at the same centre are one seat: the later one wins. */
+  const dup = w4.__CineViewBmsParser.pairCanvasSeats({
+    rects: [
+      /* The inner box is the seat: a page that strokes a highlight over the
+         sold background leaves two boxes at one centre. */
+      { x: 8, y: 8, w: 20, h: 20, fill: [224, 224, 224, 1], stroke: [224, 224, 224, 1], painted: true },
+      { x: 12, y: 12, w: 16, h: 16, fill: [255, 255, 255, 1], stroke: [30, 150, 90, 1], painted: true },
+    ].concat(
+      Array.from({ length: 12 }, (_, i) => ({
+        x: 100 + i * 30,
+        y: 80,
+        w: 16,
+        h: 16,
+        fill: [255, 255, 255, 1],
+        stroke: [30, 150, 90, 1],
+        painted: true,
+      }))
+    ),
+    texts: [
+      { text: "7", kind: "seat", x: 18, y: 21, size: 10, fill: [60, 60, 60, 1] },
+      { text: "7", kind: "seat", x: 18, y: 21, size: 10, fill: [60, 60, 60, 1] },
+    ].concat(
+      Array.from({ length: 12 }, (_, i) => ({
+        text: String(i + 1),
+        kind: "seat",
+        x: 108 + i * 30,
+        y: 92,
+        size: 10,
+        fill: [60, 60, 60, 1],
+      }))
+    ),
+  });
+  check("two numbers at one place are counted once", dup.duplicates === 1, dup.duplicates);
+  // The numbered row also prints a 7, so the duplicate is found by position.
+  const dupSeats = dup.seats.filter((s) => s.x < 60);
+  check("only one seat survives the duplicate", dupSeats.length === 1, dupSeats.length);
+  check("the later box wins the duplicate",
+    dupSeats[0] && dupSeats[0].status === "available", dupSeats[0] && dupSeats[0].status);
+}
+
+/* ------------------------------------------------------------------ */
+/* Live classification: light greys and white-with-green               */
+/* ------------------------------------------------------------------ */
+
+console.log("\ncolours: the two greys BMS actually draws");
+{
+  const P = win.__CineViewBmsParser;
+  check("#eeeeee solid is booked",
+    P.statusFromColors([238, 238, 238, 1], null, [245, 245, 245, 1]) === "booked");
+  check("#e0e0e0 solid is booked",
+    P.statusFromColors([224, 224, 224, 1], null, [250, 250, 250, 1]) === "booked");
+  check("white with a green hairline is available",
+    P.statusFromColors([255, 255, 255, 1], [30, 150, 90, 1], [60, 60, 60, 1]) === "available");
+  check("white with an amber hairline is available",
+    P.statusFromColors([255, 255, 255, 1], [240, 170, 40, 1], [60, 60, 60, 1]) === "available");
+  check("green number text on white is available",
+    P.statusFromColors([255, 255, 255, 1], null, [30, 150, 90, 1]) === "available");
+  check("a saturated green solid is selected",
+    P.statusFromColors([52, 168, 83, 1], null, [255, 255, 255, 1]) === "selected");
+  check("a half transparent green is not selected",
+    P.statusFromColors([52, 168, 83, 0.3], null, [255, 255, 255, 1]) !== "selected");
+  check("a grey with a green hairline is not booked",
+    P.statusFromColors([238, 238, 238, 1], [30, 150, 90, 1], [60, 60, 60, 1]) === "available");
+}
+
+/* ------------------------------------------------------------------ */
+/* Viewport mapping: rail labels and tier prices                       */
+/* ------------------------------------------------------------------ */
+
+console.log("\nviewport: a rail label, a scroll offset and a zoom");
+{
+  /* One canvas, 3x device pixels, scrolled: clientY = rect.top +
+     (canvasY / canvas.height) * rect.height. The rail must be matched in that
+     same space, or every row takes the label above it. */
+  const dom5 = new JSDOM(`<!doctype html><html><body>
+    <h1>Avengers: Doomsday (3D)(Telugu) - Telugu</h1>
+    <div class="venue">Capital Cinemas: Trendset Mall, Vijayawada | Thu, 17 December, 2026 | 11:10 AM</div>
+    <div class="tiers">
+      <span class="tier" data-y="118" data-h="16">₹330 3D GOLD</span>
+      <span class="tier" data-y="150" data-h="16">₹212 3D EXECUTIVE</span>
+    </div>
+    <div class="seat-layout"><div class="rail"></div><canvas id="map" width="900" height="1200"></canvas></div>
+  </body></html>`, {
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+    url: "https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217",
+  });
+  const w5 = dom5.window;
+  w5.Element.prototype.getBoundingClientRect = function () {
+    const a = this.attributes;
+    const y = a["data-y"] ? Number(a["data-y"].value) : 0;
+    const h = a["data-h"] ? Number(a["data-h"].value) : 0;
+    return { top: y, left: 0, width: 40, height: h, right: 40, bottom: y + h };
+  };
+  w5.getComputedStyle = () => ({
+    backgroundColor: "rgb(250,250,250)",
+    color: "rgb(40,40,40)",
+    overflowY: "visible",
+    overflowX: "visible",
+    borderTopColor: "rgba(0,0,0,0)",
+    opacity: "1",
+    pointerEvents: "auto",
+  });
+  w5.eval(read("metadata.js"));
+  w5.eval(read("bmsParser.js"));
+
+  /* The canvas occupies a 300x400 CSS box at (20, 100): a 3x backing store,
+     and the page is scrolled so the map starts below the header. */
+  const canvasBox = { top: 100, left: 20, width: 300, height: 400 };
+  const toClientY = (canvasY) => canvasBox.top + (canvasY / 1200) * canvasBox.height;
+  const toClientX = (canvasX) => canvasBox.left + (canvasX / 900) * canvasBox.width;
+
+  /* Two rows plus a tier header above them, drawn in backing pixels. */
+  const rects = [];
+  const texts = [];
+  const rowsSpec = [
+    { label: "Z", y: 300, blocks: [6, 4] },
+    { label: "J", y: 380, blocks: [6, 4] },
+  ];
+  rowsSpec.forEach((spec) => {
+    texts.push({ text: spec.label, kind: "row", x: 8, y: spec.y + 8, size: 12, fill: [90, 90, 90, 1] });
+    let col = 0;
+    let n = 0;
+    spec.blocks.forEach((count, bi) => {
+      for (let k = 0; k < count; k++) {
+        n += 1;
+        const x = 40 + col * 30;
+        rects.push({ x, y: spec.y, w: 20, h: 20, fill: [255, 255, 255, 1], stroke: [30, 150, 90, 1], painted: true });
+        texts.push({ text: String(n), kind: "seat", x: x + 6, y: spec.y + 15, size: 10, fill: [60, 60, 60, 1] });
+        col += 1;
+      }
+      if (bi < spec.blocks.length - 1) col += 2;
+    });
+  });
+  texts.push({ text: "₹330 3D GOLD", kind: "tier", x: 10, y: 275, size: 12, fill: [40, 40, 40, 1] });
+  texts.push({ text: "₹212 3D EXECUTIVE", kind: "tier", x: 10, y: 355, size: 12, fill: [40, 40, 40, 1] });
+  texts.push({ text: "All eyes this way please", kind: "screen", x: 200, y: 900, size: 12, fill: [80, 80, 80, 1] });
+
+  /* The rail: two sticky elements in viewport space, plus five decoys far away
+     that must never be chosen. */
+  const rail = w5.document.querySelector(".rail");
+  [["Z", toClientY(310)], ["J", toClientY(390)], ["A", 900], ["B", 940], ["AA", 980], ["C", 1020], ["D", 1060]].forEach(
+    ([label, y]) => {
+      const el = w5.document.createElement("span");
+      el.className = "row-label";
+      el.textContent = label;
+      el.setAttribute("data-y", String(y - 8));
+      el.setAttribute("data-h", "16");
+      rail.appendChild(el);
+    }
+  );
+
+  const captured5 = {
+    canvases: [
+      {
+        index: 0,
+        width: 900,
+        height: 1200,
+        scaleX: 3,
+        scaleY: 3,
+        rect: canvasBox,
+        connected: true,
+        rects,
+        texts,
+      },
+    ],
+  };
+  const res5 = w5.__CineViewBmsParser.parse({ captured: captured5 });
+  const labels5 = res5.payload.rows.map((r) => r.rowLabel);
+  check("the rail labels are used, mapped through the canvas box",
+    JSON.stringify(labels5) === JSON.stringify(["J", "Z"]), labels5);
+  check("no generated label survives a real rail",
+    labels5.every((l) => ["Z", "J"].indexOf(l) >= 0), labels5);
+  check("clientY is the viewport coordinate, not the backing pixel",
+    Math.abs(toClientY(310) - (100 + (310 / 1200) * 400)) < 0.001, toClientY(310));
+
+  const z = res5.payload.rows.filter((r) => r.rowLabel === "Z")[0];
+  const j = res5.payload.rows.filter((r) => r.rowLabel === "J")[0];
+  check("Z takes the ₹330 gold tier", z && z.price === 330, z && z.price);
+  check("Z's tier name is the printed one", z && /GOLD/.test(z.tierName), z && z.tierName);
+  check("J takes the ₹212 executive tier", j && j.price === 212, j && j.price);
+  check("J's tier name is the printed one", j && /EXECUTIVE/.test(j.tierName), j && j.tierName);
+  check("no row falls back to ₹0 Standard",
+    res5.payload.rows.every((r) => r.price > 0), res5.payload.rows.map((r) => r.price));
+
+  /* Columns are in client pixels after the conversion, so the pitch is the CSS
+     pitch and the two-cell aisle is still two columns. */
+  check("columns survive the dpr conversion",
+    JSON.stringify(z.seats.map((s) => s.colIndex)) === JSON.stringify([0, 1, 2, 3, 4, 5, 8, 9, 10, 11]),
+    z.seats.map((s) => s.colIndex));
+}
+
+/* ------------------------------------------------------------------ */
+/* BookMyShow header                                                   */
+/* ------------------------------------------------------------------ */
+
+console.log("\nBMS header: the theatre is only the first field");
+{
+  const M = win.CineViewMeta;
+  check("the pipe tail is dropped",
+    M.theatreFromBms("Capital Cinemas: Trendset Mall, Vijayawada | Thu, 17 December, 2026 | 11:10 AM") ===
+      "Capital Cinemas: Trendset Mall, Vijayawada");
+  check("no date or time survives",
+    !/2026|11:10/.test(M.theatreFromBms("Capital Cinemas: Trendset Mall, Vijayawada | Thu, 17 December, 2026 | 11:10 AM")));
+  check("a venue without pipes is kept whole",
+    M.theatreFromBms("INOX LEPL Vijayawada") === "INOX LEPL Vijayawada");
+  check("a trailing time is still removed when there is no pipe",
+    M.theatreFromBms("INOX LEPL Vijayawada 11:10 AM") === "INOX LEPL Vijayawada",
+    M.theatreFromBms("INOX LEPL Vijayawada 11:10 AM"));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

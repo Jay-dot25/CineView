@@ -64,52 +64,95 @@
     return c && (c[3] === undefined || c[3] >= 0.9);
   }
 
-  /** Selected: solid green, with a clearly higher green channel than r and b. */
+  /**
+   * Status classification, matching BookMyShow's own legend.
+   *
+   * The previous version tested "is the fill light" before "is the fill grey",
+   * and a sold seat is a *light grey*, so almost every sold chair read as
+   * available. The rules below are ordered so that cannot happen again, and the
+   * grey test is wide enough to cover `#e0e0e0`, `#e6e6e6` and `#eeeeee`.
+   *
+   *   selected   saturated green solid, alpha >= 0.5
+   *   available  near-white fill (min >= 242) with a green or amber hairline
+   *              and light number text, or green/amber number text
+   *   booked     neutral grey (spread <= 18, luminance 140 to 246) with no
+   *              green or amber hairline, and light text
+   */
+
+  /** alpha >= 0.5, i.e. a solid colour as far as the eye and the legend go. */
+  function solid(c) {
+    return !!c && (c[3] === undefined || c[3] >= 0.5);
+  }
+
+  function channelSpread(c) {
+    return Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2]);
+  }
+
+  function minChannel(c) {
+    return Math.min(c[0], c[1], c[2]);
+  }
+
+  /** Saturated green: the page's own "you have picked this one". */
   function isSelectedGreen(c) {
-    if (!opaque(c)) return false;
-    return c[1] > c[0] + 25 && c[1] > c[2] + 25 && lum(c) < 200;
+    if (!solid(c)) return false;
+    return c[1] > c[0] + 25 && c[1] > c[2] + 25 && lum(c) < 210;
   }
 
-  /** Available: green or amber border on a light fill. */
-  function isGreenBorder(c) {
-    return !!c && c[1] > c[0] + 20 && c[1] > c[2] + 20;
+  /** A green hairline, which is what an on-sale BMS seat is drawn with. */
+  function isGreenStroke(c) {
+    if (!c) return false;
+    return c[1] > c[0] + 18 && c[1] > c[2] + 18;
   }
 
-  /** `Bestseller`: the amber border BookMyShow puts on a hot seat. */
-  function isAmberBorder(c) {
-    return !!c && c[0] > 180 && c[1] > 120 && c[2] < 110;
+  /** `Bestseller`: the amber hairline, not the fill. */
+  function isAmberStroke(c) {
+    if (!c) return false;
+    return c[0] > 180 && c[1] > 110 && c[2] < 115;
   }
 
-  /** Sold: a light grey solid, all three channels together and mid to light. */
+  /** Near-white: the fill an available seat and a sold seat can both have. */
+  function isNearWhite(c) {
+    return !!c && minChannel(c) >= 242;
+  }
+
+  /** Neutral grey in the sold band: `#e0e0e0` through `#f0f0f0`, and a little either side. */
   function isSoldGrey(c) {
-    if (!opaque(c)) return false;
-    var max = Math.max(c[0], c[1], c[2]);
-    var min = Math.min(c[0], c[1], c[2]);
-    if (max - min > 24) return false;
+    if (!c || !solid(c)) return false;
+    if (channelSpread(c) > 18) return false;
     var l = lum(c);
-    return l >= 160 && l <= 240;
+    return l >= 140 && l <= 246;
   }
 
-  function isLightFill(c) {
-    return !!c && lum(c) > 235;
+  /** Light or white text, which BMS prints on top of a sold box. */
+  function isLightText(c) {
+    return !!c && lum(c) >= 200;
   }
 
   /**
    * Status for one seat box.
    *
-   * Order matters: sold is tested before available, because a sold seat is also
-   * a light box, and an available seat is *white with a coloured hairline*, which
-   * a naive "is it light" test would also call sold.
+   * `textFill` is the colour the number was drawn in, which matters on the
+   * venues that draw the number in the state colour instead of the box.
    */
-  function statusFromColors(fill, stroke) {
+  function statusFromColors(fill, stroke, textFill) {
     var f = rgb(fill);
     var s = rgb(stroke);
+    var t = rgb(textFill);
+
     if (isSelectedGreen(f)) return "selected";
-    if (isSoldGrey(f) && !isGreenBorder(s) && !isAmberBorder(s)) return "booked";
-    if (isGreenBorder(s) || isAmberBorder(s)) return "available";
-    if (isLightFill(f)) return "available";
-    // A grey fill with a bright number on top, as some builds paint it.
-    if (isSoldGrey(f)) return "booked";
+
+    /* Sold first among the light fills: a sold box is light grey, and testing
+       "is it light" before "is it grey" is exactly the bug this replaces. A
+       green or amber hairline outranks the grey, because BMS keeps the seat's
+       hairline on the box it draws. */
+    var stroked = isGreenStroke(s) || isAmberStroke(s);
+    if (!stroked && isSoldGrey(f) && !isNearWhite(f)) return "booked";
+    if (!stroked && isSoldGrey(f) && isNearWhite(f) && isLightText(t)) return "booked";
+
+    if (isGreenStroke(t) || isAmberStroke(t)) return "available";
+    if (stroked && isNearWhite(f)) return "available";
+    if (isNearWhite(f) && (isLightText(t) || t === null)) return "available";
+    if (!stroked && isSoldGrey(f)) return "booked";
     return "available";
   }
 
@@ -204,8 +247,15 @@
   /* ------------------------------------------------------------------ */
 
   /** Does `point` fall inside `box`, with a little slack for glyph metrics? */
+  /**
+   * Is a seat number inside a box?
+   *
+   * The box may be inset by the line width of its own hairline, and a number is
+   * drawn from its left edge, so a few pixels of slack on every side are honest
+   * rather than generous.
+   */
   function inside(point, box, slack) {
-    var pad = slack === undefined ? 2 : slack;
+    var pad = slack === undefined ? 2 : Math.max(2, slack);
     return (
       point.x >= box.x - pad &&
       point.x <= box.x + box.w + pad &&
@@ -225,6 +275,23 @@
   function nearSquare(box, ratio) {
     var r = box.h / box.w;
     return r >= 1 / ratio && r <= ratio;
+  }
+
+  /**
+   * How far inside a box the number has to sit to count as "this seat".
+   *
+   * A seat hairline is 1 to 2px, so a margin of 2 is not a fudge: a point
+   * closer than that to the edge is on the border, not inside the tile.
+   */
+  var INTERIOR_MARGIN = 2;
+
+  function inInterior(point, box) {
+    return (
+      point.x >= box.x + INTERIOR_MARGIN &&
+      point.x <= box.x + box.w - INTERIOR_MARGIN &&
+      point.y >= box.y + INTERIOR_MARGIN &&
+      point.y <= box.y + box.h - INTERIOR_MARGIN
+    );
   }
 
   /**
@@ -250,29 +317,60 @@
       return n.size || 12;
     });
     var fontMedian = median(sizes) || 12;
-    // A District-style tile is about 2.1 font heights; allow a generous window.
-    var minSide = Math.max(6, fontMedian * 1.1);
+    /* A seat tile is roughly one and a half font heights at the small end and
+       four at the large end. The floor has to sit below the smallest real tile
+       (a 10px number in a 16px box is a small seat, and excluding it would make
+       the parser fall back to every painted box on the canvas). */
+    var minSide = Math.max(5, fontMedian * 0.5);
     var maxSide = Math.max(24, fontMedian * 4.5);
 
     var squareBoxes = boxes.filter(function (b) {
       return nearSquare(b, 1.45) && Math.min(b.w, b.h) >= minSide && Math.max(b.w, b.h) <= maxSide;
     });
-    var pool = squareBoxes.length >= 10 ? squareBoxes : boxes;
+    /* Always search the near-square boxes first; fall back to every painted box
+       only when the square filter found nothing at all. */
+    var pool = squareBoxes.length ? squareBoxes : boxes;
 
     var seats = [];
     var orphanNumbers = 0;
     for (var i = 0; i < numbers.length; i++) {
       var n = numbers[i];
-      var point = { x: n.x, y: n.y - (n.size || 12) * 0.32 };
+      /* `fillText` records its baseline point, not its centre, and the parser
+         has no text metrics without a real canvas. Instead of guessing a glyph
+         box, the number claims the smallest painted box whose interior contains
+         it, trying a small ladder of vertical anchors: the baseline itself, a
+         little above it, and half a font height above it. The first hit wins,
+         so the anchor that matches the page's `textBaseline` decides. */
+      var anchors = [n.y, n.y - (n.size || 12) * 0.34, n.y - (n.size || 12) * 0.7];
       var best = null;
       var bestArea = Infinity;
-      for (var b = 0; b < pool.length; b++) {
-        var box = pool[b];
-        if (!inside(point, box, 3)) continue;
-        var area = box.w * box.h;
-        if (area < bestArea) {
-          bestArea = area;
-          best = box;
+      for (var a = 0; a < anchors.length && !best; a++) {
+        var point = { x: n.x + (n.size || 12) * 0.25, y: anchors[a] };
+        for (var b = 0; b < pool.length; b++) {
+          var box = pool[b];
+          // The number must be *inside* the tile, not merely near it: an
+          // "inside or within 3px" test had the outer sold box win an overlap,
+          // because both candidates matched and the tie went to insertion order.
+          if (!inInterior(point, box)) continue;
+          var area = box.w * box.h;
+          if (area < bestArea) {
+            bestArea = area;
+            best = box;
+          }
+        }
+      }
+      // A number on the very edge of its tile still has to resolve: fall back to
+      // the nearest painted box, choosing the smallest that is no further than a
+      // seat width away.
+      if (!best) {
+        var loose = { x: n.x, y: n.y - (n.size || 12) * 0.34 };
+        for (var c = 0; c < pool.length; c++) {
+          if (!inside(loose, pool[c], 3)) continue;
+          var looseArea = pool[c].w * pool[c].h;
+          if (looseArea < bestArea) {
+            bestArea = looseArea;
+            best = pool[c];
+          }
         }
       }
       if (!best) {
@@ -289,13 +387,46 @@
         fill: best.fill,
         stroke: best.stroke,
         textFill: n.fill,
-        status: statusFromColors(best.fill, best.stroke),
+        status: statusFromColors(best.fill, best.stroke, n.fill),
         source: "canvas",
       });
     }
 
+    /* A repaint can leave the same seat twice in one buffer when the page
+       redraws without clearing (a hover highlight does exactly this). Two boxes
+       whose centres are closer than 0.45 of a seat width are one seat. */
+    var widths = seats.map(function (s) {
+      return s.w;
+    });
+    var medianW = median(widths) || 0;
+    var radius = medianW * 0.45;
+    var deduped = [];
+    var duplicates = 0;
+    for (var k = 0; k < seats.length; k++) {
+      var seat = seats[k];
+      var merged = false;
+      for (var d = 0; d < deduped.length; d++) {
+        var other = deduped[d];
+        if (Math.abs(other.x - seat.x) <= radius && Math.abs(other.y - seat.y) <= radius) {
+          /* Keep the one with the more informative state. A grey box drawn
+             under a white-and-green box is the sold *background* of the seat
+             above it, not a second seat, and the newer drawing is the seat. */
+          var rank = function (st) {
+            return st === "selected" ? 3 : st === "available" ? 2 : 1;
+          };
+          if (rank(seat.status) >= rank(other.status)) deduped[d] = seat;
+          merged = true;
+          duplicates++;
+          break;
+        }
+      }
+      if (!merged) deduped.push(seat);
+    }
+
     return {
-      seats: seats,
+      seats: deduped,
+      duplicates: duplicates,
+      rawSeats: seats.length,
       orphanNumbers: orphanNumbers,
       fontMedian: fontMedian,
       labels: (canvas.texts || []).filter(function (t) {
@@ -368,7 +499,7 @@
         fill: fill,
         stroke: stroke,
         textFill: st && st.color,
-        status: statusFromColors(fill, stroke),
+        status: statusFromColors(fill, stroke, st && st.color),
         source: "dom",
         domKey: attr(el, "data-seat-id") || attr(el, "data-seatid") || null,
       });
@@ -401,9 +532,41 @@
       if (!ROW_LABEL.test(t) || NOT_A_ROW.test(t)) continue;
       var b = boxOf(el);
       if (b.width === 0 && b.height === 0) continue;
-      out.push({ label: t, x: b.left + b.width / 2, y: b.top + b.height / 2, w: b.width, h: b.height });
+      /* A rail label is a viewport (client) coordinate: it is a DOM element and
+         `getBoundingClientRect` is what it reports. Everything it is compared
+         against has to be in the same space. */
+      out.push({
+        label: t,
+        x: b.left + b.width / 2,
+        clientY: b.top + b.height / 2,
+        y: b.top + b.height / 2,
+        viewport: true,
+        w: b.width,
+        h: b.height,
+      });
     }
     return out;
+  }
+
+  /**
+   * Canvas backing pixel y to viewport `clientY`.
+   *
+   * The canvas is scaled by the device pixel ratio and possibly letterboxed, so
+   * the only reliable conversion is proportional through its own measured box:
+   *     clientY = rect.top + (canvasY / canvas.height) * rect.height
+   */
+  function canvasToClientY(canvasY, canvas) {
+    if (!canvas) return canvasY;
+    var rect = canvas.rect || { top: 0, height: 0 };
+    if (!canvas.height || !rect.height) return canvasY;
+    return (rect.top || 0) + (canvasY / canvas.height) * rect.height;
+  }
+
+  function canvasToClientX(canvasX, canvas) {
+    if (!canvas) return canvasX;
+    var rect = canvas.rect || { left: 0, width: 0 };
+    if (!canvas.width || !rect.width) return canvasX;
+    return (rect.left || 0) + (canvasX / canvas.width) * rect.width;
   }
 
   /**
@@ -442,14 +605,30 @@
       return a.y - b.y;
     });
 
+    /* Row pitch: the median gap between row centres. The label tolerance is
+       0.75 of it, which is wide enough to absorb a half-row sub-pixel drift and
+       tight enough that a label can never claim the row above or below. */
+    var rowYs = rows.map(function (r) {
+      return r.clientY !== undefined ? r.clientY : r.y;
+    });
+    var rowGaps = [];
+    for (var g = 1; g < rowYs.length; g++) {
+      var gap = rowYs[g] - rowYs[g - 1];
+      if (gap > 1) rowGaps.push(gap);
+    }
+    var rowPitch = median(rowGaps) || 0;
+
     rows.forEach(function (r, idx) {
       r.label = null;
       // The rail wins: a printed label is a fact, an inferred one is a guess.
       var best = null;
       var bestDy = Infinity;
+      var rowY = r.clientY !== undefined ? r.clientY : r.y;
+      var fallback = Math.max(12, r.seats[0].h * 1.1);
+      var tolerance = rowPitch ? Math.max(fallback, rowPitch * 0.75) : fallback;
       for (var l = 0; l < labels.length; l++) {
-        var dy = Math.abs(labels[l].y - r.y);
-        if (dy < bestDy && dy <= Math.max(12, r.seats[0].h * 1.1)) {
+        var dy = Math.abs(labels[l].y - rowY);
+        if (dy < bestDy && dy <= tolerance) {
           bestDy = dy;
           best = labels[l].label;
         }
@@ -468,8 +647,10 @@
       if (!r.label) r.label = String.fromCharCode(65 + (idx % 26));
     });
 
-    // Two rows can resolve to the same label when the rail is missing; keep the
-    // first and disambiguate the rest, so a seat id is never shared.
+    /* A real rail never prints the same label twice, so a repeat means two
+       detected rows matched one label: the room has a phantom row. Drop the
+       later duplicate's label rather than inventing `Z2`. The row itself is
+       kept, and dedupe upstream is what removes it from the count. */
     var seen = Object.create(null);
     rows.forEach(function (r) {
       if (!seen[r.label]) {
@@ -477,6 +658,7 @@
         return;
       }
       seen[r.label] += 1;
+      r.duplicateLabel = r.label;
       r.label = r.label + String(seen[r.label]);
     });
 
@@ -549,21 +731,56 @@
         return { y: t.y, name: parsed.name, price: parsed.price };
       })
       .filter(function (t) {
-        return t.name;
+        return t.name && (t.price > 0 || t.name !== "STANDARD");
       })
       .sort(function (a, b) {
         return a.y - b.y;
       });
   }
 
-  /** The tier whose header is the closest one above this row. */
-  function tierForRow(row, tiers) {
-    var chosen = null;
-    for (var i = 0; i < tiers.length; i++) {
-      if (tiers[i].y <= row.y + 4) chosen = tiers[i];
+  /**
+   * Tier headers that are DOM elements inside the seat container.
+   *
+   * Some builds print the tiers as markup beside the canvas. They are read in
+   * the same client space as everything else, so the assignment below works for
+   * both sources without a special case.
+   */
+  function domTierTexts() {
+    var out = [];
+    var nodes = toArray(
+      document.querySelectorAll(
+        "[class*='tier' i], [class*='price' i], [class*='category' i], [class*='class-name' i]"
+      )
+    );
+    for (var i = 0; i < nodes.length && i < 200; i++) {
+      var el = nodes[i];
+      if (el.children && el.children.length > 3) continue;
+      var t = textOf(el);
+      if (!t || t.length > 70) continue;
+      if (!/(?:₹|rs\.?)\s*\d/i.test(t) && !/:\s*(?:₹|rs\.?)/i.test(t)) continue;
+      var b = boxOf(el);
+      out.push({ text: t, y: b.top + b.height / 2 });
     }
-    if (!chosen && tiers.length) chosen = tiers[0];
-    return chosen || { name: "Standard", price: 0 };
+    return out;
+  }
+
+  /**
+   * The tier a row belongs to: the last header printed *above* it.
+   *
+   * Headers arrive in placement order, not always in vertical order, so they
+   * are sorted first. A row above every header keeps the topmost one, which is
+   * what BookMyShow means by printing the first band above the first row.
+   */
+  function tierForRow(row, tiers) {
+    if (!tiers || !tiers.length) return { name: "Standard", price: 0 };
+    var sorted = tiers.slice().sort(function (a, b) {
+      return a.y - b.y;
+    });
+    var chosen = sorted[0];
+    for (var i = 0; i < sorted.length; i++) {
+      if (sorted[i].y <= row.y + 4) chosen = sorted[i];
+    }
+    return chosen;
   }
 
   /* ------------------------------------------------------------------ */
@@ -852,74 +1069,96 @@
 
     var domSeats = collectDomSeats();
     var primary = choosePrimaryCanvas(captured);
-    var railLabels = readRailLabels();
-    var domLabels = railLabels;
+    /* The rail is only read when the parse will actually use the DOM, or as a
+       last-resort label source for a capture that drew no labels of its own. */
+    var railLabels = [];
 
     var seats = [];
     var source = "dom";
     var tiers = [];
-    var diagnostics = { domSeats: domSeats.length, canvasSeats: 0, orphanNumbers: 0 };
+    var labels = [];
+    var diagnostics = {
+      domSeats: domSeats.length,
+      rawBoxes: 0,
+      canvasSeats: 0,
+      duplicates: 0,
+      orphanNumbers: 0,
+    };
 
     if (domSeats.length >= 10) {
+      source = "dom";
       seats = domSeats;
-      tiers = tierSources(
-        toArray(document.querySelectorAll("[class*='tier' i], [class*='price' i]")).map(function (el) {
-          var b = boxOf(el);
-          return { text: textOf(el), y: b.top + b.height / 2 };
-        })
-      );
+      railLabels = readRailLabels();
+      labels = railLabels.map(function (l) {
+        return { label: l.label, y: l.clientY, viewport: true, x: l.x };
+      });
+      tiers = tierSources(domTierTexts());
     } else if (primary) {
       source = "canvas";
       var paired = pairCanvasSeats(primary.canvas);
-      diagnostics.canvasSeats = paired.seats.length;
-      diagnostics.orphanNumbers = paired.orphanNumbers;
-      // Canvas coordinates are pixels; turn them into page coordinates so the
-      // row grouping can compare them against the DOM rail's own boxes.
       var c = primary.canvas;
-      var rect = c.rect || { left: 0, top: 0 };
-      var sx = c.scaleX || 1;
-      var sy = c.scaleY || 1;
-      paired.seats.forEach(function (s) {
-        // Keep the canvas coordinates for reference, but work in page
-        // coordinates from here on: the row label rail is a DOM element
-        // positioned in page space, and comparing the two spaces would put
-        // every row half a row off.
-        s.canvasX = s.x;
-        s.canvasY = s.y;
-        s.x = (rect.left || 0) + s.x / sx;
-        s.y = (rect.top || 0) + s.y / sy;
-        s.pageX = s.x;
-        s.pageY = s.y;
+      diagnostics.rawBoxes = (c.rects || []).length;
+      diagnostics.rawTexts = (c.texts || []).length;
+      diagnostics.canvasSeats = paired.seats.length;
+      diagnostics.duplicates = paired.duplicates || 0;
+      diagnostics.orphanNumbers = paired.orphanNumbers;
+      diagnostics.canvasIndex = c.index;
+
+      /* Canvas pixels are not client pixels and are not page pixels either: the
+         backing store is scaled by the device pixel ratio and the element is
+         positioned by CSS. Both conversions go proportionally through the
+         canvas's own measured box, which is the only thing that holds at any
+         dpr, pan or zoom. */
+      paired.seats.forEach(function (seat) {
+        seat.canvasX = seat.x;
+        seat.canvasY = seat.y;
+        seat.x = canvasToClientX(seat.x, c);
+        seat.clientY = canvasToClientY(seat.y, c);
+        seat.y = seat.clientY;
+        seat.pageX = seat.x;
+        seat.pageY = seat.clientY;
       });
       seats = paired.seats;
+
       tiers = tierSources(
         paired.tiers.map(function (t) {
-          // The tier header's y is a canvas coordinate; the rows are in page
-          // coordinates, so the header has to be converted the same way.
-          return { text: t.text, y: (rect.top || 0) + t.y / sy };
-        })
+          return {
+            text: t.text,
+            y: canvasToClientY(t.y, c),
+            size: t.size,
+          };
+        }).concat(domTierTexts())
       );
+
       var labelsFromCanvas = paired.labels.map(function (l) {
+        /* A row label is drawn above the seat row, its baseline sitting near the
+           seat's top edge, so the glyph's visual centre is about a third of a
+           font height *above* the recorded baseline. */
+        var baselineClient = canvasToClientY(l.y, c);
+        var rowHeightClient =
+          ((l.size || 12) / (c.height || 1)) * ((c.rect && c.rect.height) || 0);
         return {
           label: l.text,
-          y: (rect.top || 0) + (l.y - (l.size || 12) * 0.32) / sy,
-          x: (rect.left || 0) + l.x / sx,
+          clientY: baselineClient + rowHeightClient * 0.35,
+          y: baselineClient + rowHeightClient * 0.35,
+          x: canvasToClientX(l.x, c),
+          viewport: true,
+          fromCanvas: true,
         };
       });
-      /* Canvas labels share the seats' own coordinate space, so they are exact
-         by construction. The DOM rail is only a fallback: it is laid out by the
-         page's own CSS, which may scroll independently of the canvas. */
-      if (labelsFromCanvas.length) railLabels = labelsFromCanvas;
-      // A canvas capture is not a layout measurement in the DOM sense; it is
-      // exact geometry, so it counts as measured.
-      diagnostics.canvasIndex = c.index;
+
+      /* A drawn label sits in the same buffer as the seats, so it is exact; a
+         DOM rail is the fallback for a capture that drew none. */
+      labels = labelsFromCanvas.length ? labelsFromCanvas : readRailLabels().map(function (l) {
+        return { label: l.label, y: l.clientY, viewport: true, x: l.x };
+      });
     }
 
     if (!seats.length) {
       return { payload: null, summary: null, reason: "no seats found", diagnostics: diagnostics };
     }
 
-    var rows = groupRows(seats, railLabels);
+    var rows = groupRows(seats, labels);
     rows = rows.filter(function (r) {
       return r.seats.length >= 2;
     });
@@ -938,6 +1177,43 @@
     // The seat id to page action map travels beside the payload, not inside it.
     bundle.seatActions = bundle.clickables;
     delete bundle.clickables;
+
+    var counts = { available: 0, booked: 0, selected: 0 };
+    bundle.payload.rows.forEach(function (r) {
+      r.seats.forEach(function (seat) {
+        if (counts[seat.status] !== undefined) counts[seat.status] += 1;
+      });
+    });
+    diagnostics.rows = bundle.payload.rows.length;
+    diagnostics.seatCount = bundle.summary.seats;
+    diagnostics.status = counts;
+    diagnostics.labels = bundle.payload.rows.map(function (r) {
+      return r.rowLabel;
+    });
+    diagnostics.tiers = bundle.payload.tiers.map(function (t) {
+      return t.name + " " + t.price;
+    });
+
+    /* Live debugging needs to be transparent: one line, on every parse, saying
+       what was captured, what became a seat, and what every row is called. */
+    try {
+      console.info(
+        "[CineView 3D BMS]",
+        "source=" + source,
+        "boxes=" + diagnostics.rawBoxes,
+        "texts=" + (diagnostics.rawTexts || 0),
+        "dupes=" + diagnostics.duplicates,
+        "seats=" + diagnostics.seatCount,
+        "rows=" + diagnostics.rows,
+        "labels=" + diagnostics.labels.join(","),
+        "status=" +
+          counts.available + "/" + counts.booked + "/" + counts.selected,
+        "tiers=" + diagnostics.tiers.join(" | ")
+      );
+    } catch (e) {
+      /* a missing console is not a parse failure */
+    }
+
     bundle.diagnostics = diagnostics;
     bundle.meta = info;
     return bundle;

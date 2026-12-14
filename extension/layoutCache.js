@@ -29,11 +29,13 @@
    * seats: those entries hold 399 "seats" with no aisles.
    * v2 was keyed on a concatenated header, so entries exist under names like
    * `VijayawadaLogin` that no lookup will ever produce again.
+   * v3 was saved from a BookMyShow capture that kept two frames side by side,
+   * so entries exist with 339 seats, a duplicated row Z and no walkways.
    *
    * Bumping the version invalidates every older entry on sight, so a stale
    * cache can never outlive the bug that produced it.
    */
-  var CACHE_VERSION = 3;
+  var CACHE_VERSION = 4;
   var MAX_ENTRIES = 40;
 
   /* A test or the service worker can swap the backing store. */

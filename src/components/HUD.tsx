@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useBookingStore, selectionSummary } from "@/store/useBookingStore";
 import { CURRENCY } from "@/data/vijayawadaData";
 import type { CameraMode, RecommendMode, Seat } from "@/types";
@@ -41,6 +41,13 @@ const PREFERENCES: { id: RecommendMode; label: string; hint: string }[] = [
     hint: "Best seat on a walkway",
   },
 ];
+
+const PREFERENCES_SHORT: Record<RecommendMode, string> = {
+  bestOverall: "Best Overall",
+  adjacentPair: "2 Together",
+  immersion: "Max Immersion",
+  aisleAccess: "Aisle Access",
+};
 
 /* Score colour: three matte steps, no neon, no rainbow. */
 function scoreColor(score: number) {
@@ -96,6 +103,8 @@ export default function HUD() {
   const togglePlay = useBookingStore((s) => s.toggleTrailerPlay);
   const toggleMute = useBookingStore((s) => s.toggleTrailerMute);
 
+  const [mobilePanel, setMobilePanel] = useState(false);
+
   const seats = screening?.seats ?? [];
   const summary = useMemo(
     () => selectionSummary(seats, selectedIds),
@@ -108,8 +117,105 @@ export default function HUD() {
 
   return (
     <>
+      {/* ---------------- Mobile top bar ----------------------------------
+          Under 768px the only permanent controls are the three camera modes
+          and one toggler. Recommendations live inside the drawer, so the 3D
+          auditorium keeps the middle of a phone screen to itself. */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 px-2 pt-2 md:hidden">
+        <div className="pointer-events-auto flex items-stretch gap-1 rounded-md border border-ink-700 bg-ink-900/95 p-1">
+          <div className="flex flex-1 overflow-hidden rounded-sm border border-ink-600">
+            {MODES.map((m) => (
+              <button
+                key={m.id}
+                onClick={() => setMode(m.id)}
+                aria-pressed={mode === m.id}
+                className={`flex-1 whitespace-nowrap px-1.5 py-1.5 text-[10px] font-medium transition-colors duration-100 ${
+                  mode === m.id
+                    ? "bg-ink-700 text-paper-50"
+                    : "text-slate-400 hover:text-paper-50"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobilePanel((v) => !v)}
+            aria-expanded={mobilePanel}
+            aria-controls="cineview-mobile-hud-panel"
+            className={`shrink-0 rounded-sm border px-2 py-1.5 text-[10px] font-semibold transition-colors duration-100 ${
+              mobilePanel
+                ? "border-crimson-600 bg-crimson-700/40 text-paper-50"
+                : "border-ink-600 text-slate-300 hover:border-ink-500 hover:text-paper-50"
+            }`}
+          >
+            {mobilePanel ? "Details" : "Suggest"}
+          </button>
+        </div>
+
+        {mobilePanel && (
+          <div
+            id="cineview-mobile-hud-panel"
+            className="pointer-events-auto mt-1 max-h-[42vh] overflow-y-auto rounded-md border border-ink-700 bg-ink-900/97 p-2 scrollbar-thin"
+          >
+            <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-slate-500">
+              Recommend by
+            </p>
+            <div className="mt-1 grid grid-cols-2 gap-1">
+              {PREFERENCES.map((p) => (
+                <button
+                  key={p.id}
+                  title={p.hint}
+                  onClick={() => setRecommendMode(p.id)}
+                  aria-pressed={recommendMode === p.id}
+                  className={`rounded-sm border px-1 py-1.5 text-[10px] font-medium transition-colors duration-100 ${
+                    recommendMode === p.id
+                      ? "border-crimson-600 bg-crimson-700/40 text-paper-50"
+                      : "border-ink-600 text-slate-400 hover:border-ink-500 hover:text-paper-50"
+                  }`}
+                >
+                  {PREFERENCES_SHORT[p.id]}
+                </button>
+              ))}
+            </div>
+            <button
+              onClick={() => {
+                recommend();
+                setMobilePanel(false);
+              }}
+              className="mt-1.5 w-full rounded-sm bg-crimson-600 px-2 py-2 text-[11px] font-semibold text-paper-50 transition-colors duration-100 hover:bg-crimson-500"
+            >
+              Suggest seats
+            </button>
+            {recommendation && (
+              <p className="mt-1.5 text-[10px] leading-snug text-slate-400">
+                {recommendation.reason}
+              </p>
+            )}
+            {focusedSeat && (
+              <div className="mt-2 border-t border-ink-700 pt-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="truncate text-[11px] font-semibold text-paper-50">
+                    Row {focusedSeat.row} · Seat {focusedSeat.number}
+                  </p>
+                  <span className="shrink-0 font-mono text-[9px] uppercase tracking-wide text-slate-500">
+                    {focusedSeat.tierLabel}
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  {focusedSeat.category} · {CURRENCY}
+                  {focusedSeat.price}
+                </p>
+                <ScoreBar seat={focusedSeat} />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* ---------------- Top-left controls: camera + recommendation -------- */}
-      <div className="pointer-events-none absolute left-2 top-2 z-10 w-[232px] max-w-[calc(100%-1rem)] sm:left-3 sm:top-3">
+      <div className="pointer-events-none absolute left-2 top-2 z-10 hidden w-[232px] max-w-[calc(100%-1rem)] md:block">
         <div className="pointer-events-auto rounded-md border border-ink-700 bg-ink-900/95">
           <div className="flex border-b border-ink-700">
             {MODES.map((m) => (

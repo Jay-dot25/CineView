@@ -204,9 +204,20 @@ read on most venues. Two files handle it:
 `clearRect`, `beginPath`, `rect`, `roundRect`, `moveTo`, `lineTo`, `arcTo`,
 `fill`, `stroke`, `fillRect`, `strokeRect` and `fillText`. Every recorded
 position is pushed through `ctx.getTransform()`, so the capture is in canvas
-pixels and survives the page's own pan and zoom. A `clearRect` over most of the
-canvas, or a full-canvas background `fillRect`, starts a new frame; only the
-latest frame is kept, so a stale pan cannot duplicate the room.
+pixels and survives the page's own pan and zoom.
+
+A frame ends, and the buffer resets, on four signals:
+
+1. a `clearRect` covering at least half the canvas **after its rectangle is
+   transformed**, which is what makes it work at any device pixel ratio and
+   while the map is zoomed;
+2. `canvas.width` or `canvas.height` being reassigned, which wipes the backing
+   store;
+3. a full-canvas background `fillRect`, also tested in transformed space;
+4. more than 40ms with no draw calls: the next burst is a new paint tick.
+
+Only the latest frame is kept. Merging frames was the `339 seats` bug: a pan
+produced the old room and the new one side by side, with row `Z` twice.
 
 It wraps only, never redirects: every call still reaches the page with its
 original arguments and return value, and a capture failure is swallowed rather
@@ -226,7 +237,36 @@ Statuses come from the box colours, matching BookMyShow's own legend:
 | --- | --- |
 | selected | solid green, `g > r + 25 && g > b + 25`, with light text |
 | available | light fill with a green hairline, or the amber `Bestseller` border |
-| booked | solid light grey, channels close together, around 175 to 235 |
+| booked | neutral grey, channel spread <= 18, luminance 140 to 246, no green or amber hairline |
+
+The grey band matters: BookMyShow draws Sold seats at `#e0e0e0` to `#eeeeee`,
+and an earlier version tested "is the fill light" before "is the fill grey",
+so nearly every sold chair read as available.
+
+### Diagnostics
+
+Every parse logs one line:
+
+```
+[CineView 3D BMS] source=canvas boxes=274 texts=289 dupes=0 seats=274 rows=12
+labels=AA,A,B,C,D,E,F,H,I,J,Z status=263/9/2 tiers=3D EXECUTIVE 212 | 3D GOLD 330
+```
+
+`boxes` and `texts` are what the capture held, `dupes` is how many coincident
+boxes were folded together, and `status` is available / booked / selected.
+
+### Coordinates
+
+Canvas backing pixels are never compared with DOM client pixels directly. Both
+go through the canvas's own measured box:
+
+```
+clientY = rect.top  + (canvasY / canvas.height) * rect.height
+clientX = rect.left + (canvasX / canvas.width)  * rect.width
+```
+
+Row labels, tier headers and seats all end up in that one space, which is what
+lets a sticky DOM rail label a canvas row at a device pixel ratio of 3.
 
 ### Selection round trip
 
