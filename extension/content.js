@@ -55,6 +55,10 @@
   var CAPTURE_REQUEST = "cineview:bms-capture-request";
   var CAPTURE_RESPONSE = "cineview:bms-capture-response";
   var CAPTURE_TIMEOUT = 900;
+  /** Click one seat on the page's own Konva seat handler, by seat id. */
+  var CLICK_REQUEST = "cineview:bms-click-seat";
+  var CLICK_RESPONSE = "cineview:bms-click-seat-response";
+  var CLICK_TIMEOUT = 700;
 
   function requestCanvasCapture(cb) {
     if (currentSite() !== "bookmyshow") return cb(null);
@@ -89,6 +93,48 @@
     timer = setTimeout(function () {
       finish(null);
     }, CAPTURE_TIMEOUT);
+  }
+
+  /**
+   * Ask the main world to click one seat by id.
+   *
+   * BookMyShow keeps every seat as a Konva group carrying its own `seatObj`, so
+   * the page's real handler can be invoked exactly, without a coordinate that a
+   * zoom or a pan could send to the wrong chair. The reply says whether the
+   * group was found; the status is then re-read and the layout is resent, so
+   * both surfaces end up on what the page actually did.
+   */
+  function requestSeatClick(seatId, cb) {
+    if (currentSite() !== "bookmyshow" || !seatId) return cb(null);
+    var settled = false;
+    var timer = null;
+    var requestId = "seat-" + Date.now() + "-" + Math.floor(Math.random() * 1e6);
+
+    function finish(result) {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      window.removeEventListener("message", onMessage);
+      cb(result);
+    }
+
+    function onMessage(event) {
+      var data = event && event.data;
+      if (!data || data.type !== CLICK_RESPONSE) return;
+      if (data.requestId && data.requestId !== requestId) return;
+      finish(data);
+    }
+
+    window.addEventListener("message", onMessage);
+    try {
+      window.postMessage({ type: CLICK_REQUEST, requestId: requestId, seatId: seatId }, "*");
+    } catch (e) {
+      finish(null);
+      return;
+    }
+    timer = setTimeout(function () {
+      finish(null);
+    }, CLICK_TIMEOUT);
   }
 
   var BUTTON_ID = "cineview-3d-launch";
@@ -906,9 +952,28 @@
   function applyToggle(msg) {
     var wantSelected = msg.selected === true;
 
+    var action = state.seatActions && (state.seatActions[msg.seatId] || state.seatActions[msg.domKey]);
+
+    /* A Konva seat is clicked through the page's own seat id. The click is
+       driven exactly, then the room is re-read: whatever the page did is what
+       gets sent back, so 3D and BookMyShow cannot drift apart. */
+    if (action && action.kind === "konva") {
+      var seatId = action.seatId || msg.domKey || msg.seatId;
+      requestSeatClick(seatId, function (reply) {
+        if (!reply || reply.ok !== true) return;
+        setTimeout(function () {
+          parseFull(function (full) {
+            if (!full) return;
+            var merged = mergeStatuses(full);
+            if (merged) sendLayout(merged);
+          });
+        }, 120);
+      });
+      return;
+    }
+
     // A canvas seat has no element: the action is a pointer gesture at the
     // seat's stored page position, followed by a fresh capture.
-    var action = state.seatActions && (state.seatActions[msg.seatId] || state.seatActions[msg.domKey]);
     if (action && action.kind === "canvas") {
       clickCanvasAt(action.x, action.y);
       // The page repaints after the synthetic click; re-read once it has.

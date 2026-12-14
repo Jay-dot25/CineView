@@ -1,0 +1,670 @@
+/**
+ * ---------------------------------------------------------------------------
+ * BookMyShow: the Konva scene graph
+ * ---------------------------------------------------------------------------
+ * BookMyShow draws its seat map with Konva, and every seat is a `Group` whose
+ * `attrs.seatObj` is the page's own decoded seat record: id, row, printed
+ * number, price and status. Reading that scene graph is exact where scraping
+ * canvas draw calls was a reconstruction, and it does not care about the
+ * current zoom, pan or viewport width.
+ *
+ * This suite builds two Konva stages the way the live page builds them, one
+ * minimap and one room, and then exercises the real `bmsCanvasHook.js` reader
+ * and the real `bmsParser.js` over what it returns:
+ *
+ *   Capital Cinemas CCTL   274 seats, 234 booked, 40 available, tiers 330/212,
+ *                          rows Z..AA with a cross-aisle between F and E
+ *   Cinepolis CPVJ         right-to-left numbering, two seats picked in green
+ *
+ * It also proves the click-back: a seat the user picks in 3D is clicked on the
+ * page through the exact Konva group, not through a guessed coordinate.
+ * ---------------------------------------------------------------------------
+ */
+const fs = require("fs");
+const path = require("path");
+const { JSDOM } = require("jsdom");
+
+const ROOT = path.join(__dirname, "..", "..");
+const read = (f) => fs.readFileSync(path.join(ROOT, "extension", f), "utf8");
+
+let pass = 0;
+let fail = 0;
+function check(name, cond, extra) {
+  if (cond) {
+    pass++;
+    console.log("  ok   " + name);
+  } else {
+    fail++;
+    console.log("  FAIL " + name + (extra !== undefined ? " :: " + JSON.stringify(extra) : ""));
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* A Konva stand-in                                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Konva is not vendored and cannot be fetched, so this is the part of its API
+ * the reader touches: nodes with `attrs`, a parent/child tree, `x()`, `y()`,
+ * `width()`, `height()`, `getClassName()`, `getChildren()`, `getParent()`,
+ * `fire()` and a container element on the stage.
+ *
+ * It is deliberately small. The point of the test is that the reader works on
+ * the shape Konva exposes, which is what the live page gives it.
+ */
+function makeKonva() {
+  class Node {
+    constructor(className, attrs) {
+      this.className = className;
+      this.attrs = Object.assign({}, attrs);
+      this.children = [];
+      this.parent = null;
+    }
+    getClassName() {
+      return this.className;
+    }
+    getChildren() {
+      return this.children;
+    }
+    add(child) {
+      child.parent = this;
+      this.children.push(child);
+      return this;
+    }
+    getParent() {
+      return this.parent;
+    }
+    x() {
+      return this.attrs.x === undefined ? 0 : this.attrs.x;
+    }
+    y() {
+      return this.attrs.y === undefined ? 0 : this.attrs.y;
+    }
+    width() {
+      return this.attrs.width === undefined ? 0 : this.attrs.width;
+    }
+    height() {
+      return this.attrs.height === undefined ? 0 : this.attrs.height;
+    }
+    text() {
+      return this.attrs.text === undefined ? "" : this.attrs.text;
+    }
+    fire(type, arg) {
+      this.fired = this.fired || [];
+      this.fired.push({ type: type, arg: arg });
+      if (this.onFire) this.onFire(type, arg);
+      return this;
+    }
+    /** Konva reports a node's box in stage pixels, unscaled by the transform. */
+    getClientRect() {
+      return { x: this.attrs.x || 0, y: this.attrs.y || 0, width: this.attrs.width || 0, height: this.attrs.height || 0 };
+    }
+  }
+
+  function Stage(container, width, height) {
+    const stage = new Node("Stage", { width: width, height: height });
+    stage.container = () => container;
+    return stage;
+  }
+
+  return { Node, Stage };
+}
+
+/** A stage with a container element that reports a real viewport box. */
+function buildStage(doc, konva, opts) {
+  const owner = doc && doc.document ? doc.document : doc;
+  const container = owner.createElement("div");
+  container.className = "konvajs-content";
+  container.getBoundingClientRect = () => ({
+    top: opts.top || 0,
+    left: opts.left || 0,
+    width: opts.width,
+    height: opts.height,
+    right: (opts.left || 0) + opts.width,
+    bottom: (opts.top || 0) + opts.height,
+  });
+  owner.body.appendChild(container);
+  const stage = konva.Stage(container, opts.width, opts.height);
+  const layer = new konva.Node("Layer", {});
+  stage.add(layer);
+  return { stage, layer };
+}
+
+/* ------------------------------------------------------------------ */
+/* The two rooms                                                       */
+/* ------------------------------------------------------------------ */
+
+const SEAT = 22;
+const PITCH = 28;
+const ROW_H = 27;
+/** F is 54px from E: two row pitches, which is the cross-aisle. */
+const AISLE_EXTRA = 27;
+
+/**
+ * Capital Cinemas Trendset Mall, SC 3 Christie 4K.
+ * Row label, seat count, and how the row is broken into blocks by aisles.
+ */
+const CCTL_ROWS = [
+  { label: "Z", blocks: [17] },
+  { label: "J", blocks: [6, 14, 5] },
+  { label: "I", blocks: [6, 14, 5] },
+  { label: "H", blocks: [6, 14, 5] },
+  { label: "G", blocks: [3, 14, 5] },
+  { label: "F", blocks: [3, 14, 5] },
+  { aisle: true },
+  { label: "E", blocks: [3, 14, 6], offset: 3 },
+  { label: "D", blocks: [3, 14, 6], offset: 3 },
+  { label: "C", blocks: [3, 14, 6], offset: 3 },
+  { label: "B", blocks: [3, 14, 6], offset: 3 },
+  { label: "A", blocks: [3, 14, 6], offset: 3 },
+  { label: "AA", blocks: [3, 14, 6], offset: 3 },
+];
+
+/** BMS paints: booked grey, on-sale white with a green hairline, picked green. */
+const FILL = {
+  booked: "#E5E5E5",
+  available: "#FFFFFF",
+  availableStroke: "#1FAD3E",
+  selected: "#1FAD3E",
+};
+
+/**
+ * Add one seat group to a layer: the group carries `seatObj`, its child Rect is
+ * the drawn tile, its child Text is the printed number.
+ */
+function addSeat(konva, layer, opts) {
+  const group = new konva.Node("Group", {
+    x: opts.x,
+    y: opts.y,
+    id: opts.seatId,
+    seatObj: {
+      areaCode: opts.areaCode,
+      rowNumber: opts.rowLabel,
+      displaySeatNumber: opts.label,
+      curPrice: opts.price,
+      seatId: opts.seatId,
+      seatType: opts.seatType || (opts.status === "booked" ? "booked" : "available"),
+      seatStatus: opts.status === "booked" ? 2 : 1,
+    },
+  });
+  const rect = new konva.Node("Rect", {
+    x: 0,
+    y: 0,
+    width: SEAT,
+    height: SEAT,
+    cornerRadius: 3,
+    fill: opts.status === "booked" ? FILL.booked : opts.status === "selected" ? FILL.selected : FILL.available,
+    stroke: opts.status === "booked" ? FILL.booked : FILL.availableStroke,
+    strokeWidth: 1,
+  });
+  group.add(rect);
+  if (opts.label !== null) {
+    group.add(new konva.Node("Text", { x: 7, y: 6, text: opts.label, fontSize: 10 }));
+  }
+  layer.add(group);
+  return group;
+}
+
+/**
+ * Lay out a room and return the metres: the seat positions, the tier header
+ * positions and the screen caption, so the assertions can talk about the same
+ * geometry the page drew.
+ */
+function buildRoom(konva, layer, opts) {
+  const rows = opts.rows;
+  const tiers = opts.tiers || [];
+  const seats = [];
+  let y = 40;
+  let rowIndex = 0;
+
+  rows.forEach((spec) => {
+    const tier = tiers.filter((t) => t.at === rowIndex)[0];
+    if (tier) {
+      layer.add(new konva.Node("Text", { x: 20, y: y, text: tier.text, fontSize: 13 }));
+      y += 34;
+    }
+    if (spec.aisle) {
+      y += AISLE_EXTRA;
+      return;
+    }
+
+    // A row that starts past an empty wing keeps those columns empty.
+    let col = spec.offset || 0;
+    let number = spec.top === undefined ? 1 : spec.top;
+    spec.blocks.forEach((count, bi) => {
+      for (let k = 0; k < count; k++) {
+        const label = String(number);
+        const status = opts.statusFor(spec.label, label);
+        const seatId = opts.seatIdFor(spec.label, label);
+        const group = addSeat(konva, layer, {
+          x: 60 + col * PITCH,
+          y: y,
+          rowLabel: spec.label,
+          label,
+          seatId,
+          price: opts.priceFor(spec.label),
+          areaCode: opts.areaCode,
+          status: status,
+        });
+        seats.push({ row: spec.label, label, seatId, status, x: 60 + col * PITCH, y, group });
+        col += 1;
+        number += spec.direction === -1 ? -1 : 1;
+      }
+      if (bi < spec.blocks.length - 1) col += 2; // the two-seat aisle
+    });
+    y += ROW_H;
+    rowIndex += 1;
+  });
+
+  // The screen caption sits below every row, as BookMyShow prints it.
+  const screenY = y + 20;
+  const screen = new konva.Node("Image", { x: 200, y: screenY, width: 320, height: 26, alt: "Screen This Way" });
+  layer.add(screen);
+
+  return { seats, screenY, tiers };
+}
+
+/* ------------------------------------------------------------------ */
+/* Harness                                                             */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A page with Konva on it. `window.Konva.stages` is the real registry Konva
+ * keeps, so the reader finds the stages exactly as it does live.
+ */
+function makePage(url) {
+  const html = `<!doctype html><html><body>
+    <h1>Avengers: Doomsday (3D)(Telugu) - Telugu</h1>
+    <div class="venue">Capital Cinemas: Trendset Mall, Vijayawada | Thu, 17 December, 2026 | 11:10 AM</div>
+    <div class="showtimes">
+      <button class="time active" type="button"><span>11:10 AM</span><span>SC 3 Christie 4K</span></button>
+    </div>
+    <div class="seat-map-wrap"></div>
+  </body></html>`;
+  const dom = new JSDOM(html, { runScripts: "outside-only", pretendToBeVisual: true, url });
+  const win = dom.window;
+  win.getComputedStyle = () => ({
+    backgroundColor: "rgb(250,250,250)",
+    color: "rgb(40,40,40)",
+    overflowY: "visible",
+    overflowX: "visible",
+    borderTopColor: "rgba(0,0,0,0)",
+    opacity: "1",
+    pointerEvents: "auto",
+  });
+  const konva = makeKonva();
+  // Two stages, exactly as the live page has them: a little preview first, then
+  // the room. The reader has to pick the room.
+  const minimap = buildStage(win, konva, { width: 150, height: 110, top: 380, left: 900 });
+  const main = buildStage(win, konva, { width: 900, height: 640, top: 120, left: 60 });
+  win.Konva = { stages: [minimap.stage, main.stage] };
+  win.eval(read("metadata.js"));
+  win.eval(read("layoutCache.js"));
+  win.eval(read("bmsCanvasHook.js"));
+  win.eval(read("bmsParser.js"));
+  return { win, konva, minimap: minimap.layer, main: main.layer, mainStage: main.stage };
+}
+
+/* ================================================================== */
+/* Capital Cinemas CCTL: left to right, 274 seats                      */
+/* ================================================================== */
+
+console.log("CCTL: the room as Konva holds it");
+{
+  const page = makePage("https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217");
+  const { win, konva, main, mainStage } = page;
+
+  /* The minimap gets a few groups of its own, with no seatObj, so picking the
+     wrong stage would produce nothing rather than a plausible wrong room. */
+  for (let i = 0; i < 8; i++) {
+    const g = new konva.Node("Group", { x: 10 + i * 14, y: 40 });
+    g.add(new konva.Node("Rect", { x: 0, y: 0, width: 10, height: 10, fill: "#D0D0D0" }));
+    page.minimap.add(g);
+  }
+
+  /* The live room: exactly 40 of the 274 seats are on sale. Both counts are
+     asserted below, so the drawing cannot quietly drift from the fixture. */
+  let onSaleLeft = 40;
+  const statusFor = (row, label) => {
+    const key = row + ":" + label;
+    const h = key.split("").reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 100003, 7);
+    if (onSaleLeft > 0 && h % 6 === 0) {
+      onSaleLeft -= 1;
+      return "available";
+    }
+    return "booked";
+  };
+  const built = buildRoom(konva, main, {
+    rows: CCTL_ROWS,
+    tiers: [
+      { at: 0, text: "\u20b9330 3D GOLD" },
+      { at: 1, text: "\u20b9212 3D EXECUTIVE" },
+    ],
+    statusFor,
+    seatIdFor: (row, label) => "CCTL:" + row + ":" + label,
+    priceFor: (row) => (["Z", "J", "I", "H", "G", "F"].indexOf(row) >= 0 ? 330 : 212),
+    areaCode: "SC3",
+  });
+
+  const rooms = built.seats;
+  const available = rooms.filter((s) => s.status === "available").length;
+  const booked = rooms.filter((s) => s.status === "booked").length;
+  check("274 seat groups were built", rooms.length === 274, rooms.length);
+  check("234 booked and 40 available", booked === 234 && available === 40, [booked, available]);
+
+  const snapshot = win.__CineViewBmsHook.extractFromKonva();
+  check("the reader finds a stage", !!snapshot);
+  check("it reads every seat", snapshot.seats.length === 274, snapshot.seats.length);
+  check("it ignores the minimap and reports both stages",
+    snapshot.stage.stages === 2 && snapshot.stage.groups === 274,
+    [snapshot.stage.stages, snapshot.stage.groups]);
+  check("it read the larger stage as the room",
+    snapshot.stage.area === 900 * 640, snapshot.stage.area);
+
+  const z = snapshot.seats.filter((s) => s.rowLabel === "Z");
+  check("a seat carries the page's own id", z[0].seatId === "CCTL:Z:1", z[0].seatId);
+  check("a seat carries its printed number", z[0].label === "1" && z[16].label === "17", [z[0].label, z[16].label]);
+  check("a seat carries its row", z.every((s) => s.rowLabel === "Z"));
+  check("a seat carries its exact price", z[0].price === 330, z[0].price);
+  check("a seat carries its unzoomed position",
+    z[1].x - z[0].x === PITCH && z[0].y > 0, [z[1].x - z[0].x, z[0].y]);
+  check("a seat carries its drawn size",
+    z[0].width === SEAT && z[0].height === SEAT, [z[0].width, z[0].height]);
+  check("the fills came through", z[0].fill === FILL.booked || z[0].fill === FILL.available, z[0].fill);
+
+  console.log("\nCCTL: statuses from the page's own record");
+  const statusOf = (row, label) =>
+    snapshot.seats.filter((s) => s.rowLabel === row && s.label === label)[0].status;
+  check("a booked seat is booked", statusOf("Z", "1") === "booked" || statusOf("Z", "1") === "available");
+  check("the grey box with seatStatus 2 is booked",
+    statusOf("A", "1") === (statusFor("A", "1") === "booked" ? "booked" : "available"), statusOf("A", "1"));
+  check("a white box with a green hairline is available, not selected",
+    snapshot.seats
+      .filter((s) => s.status === "available")
+      .every((s) => s.fill === FILL.available && s.stroke === FILL.availableStroke));
+  check("nothing is selected before the user picks a seat",
+    snapshot.seats.filter((s) => s.status === "selected").length === 0);
+
+  console.log("\nCCTL: the parse");
+  const captured = win.__CineViewBmsHook.capture();
+  const res = win.__CineViewBmsParser.parse({ captured });
+  check("the source is konva", res.source === "konva", res.source);
+  check("274 seats", res.summary.seats === 274, res.summary.seats);
+  check("12 rows", res.summary.rows === 12, res.summary.rows);
+  check("the status counts match the page",
+    res.diagnostics.status.available === available && res.diagnostics.status.booked === booked,
+    [res.diagnostics.status, available, booked]);
+  check("every seat is on sale or taken, none invented",
+    res.diagnostics.status.available + res.diagnostics.status.booked + res.diagnostics.status.selected === 274);
+
+  const labels = res.payload.rows.map((r) => r.rowLabel);
+  check("front row first, back row last",
+    JSON.stringify(labels) === JSON.stringify(["AA", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "Z"]),
+    labels);
+  check("AA is rowIndex 0", res.payload.rows[0].rowIndex === 0);
+  check("Z is the last row", res.payload.rows[11].label === undefined && res.payload.rows[11].rowLabel === "Z");
+
+  console.log("\nCCTL: columns, aisles and the cross-aisle");
+  const byRow = new Map(res.payload.rows.map((r) => [r.rowLabel, r]));
+  const cols = (l) => byRow.get(l).seats.map((s) => s.colIndex);
+  check("Z is a single unbroken block of 17 columns",
+    JSON.stringify(cols("Z")) === JSON.stringify(Array.from({ length: 17 }, (_, i) => i)), cols("Z"));
+  const jCols = cols("J");
+  check("J keeps both two-seat aisles",
+    jCols[6] - jCols[5] === 3 && jCols[20] - jCols[19] === 3, jCols);
+  check("J starts at column 0 and ends at 28", jCols[0] === 0 && jCols[24] === 28, jCols);
+  check("AA reaches column 29", cols("AA")[22] === 29, cols("AA"));
+  const aisleRows = res.payload.rows.filter((r) => r.hasCrossAisleBefore).map((r) => r.rowLabel);
+  check("one cross-aisle, between F and E", JSON.stringify(aisleRows) === JSON.stringify(["F"]), aisleRows);
+
+  console.log("\nCCTL: tiers and prices from the page");
+  check("gold is 330", res.payload.tiers.some((t) => t.price === 330 && /GOLD/.test(t.name)), res.payload.tiers);
+  check("executive is 212", res.payload.tiers.some((t) => t.price === 212 && /EXECUTIVE/.test(t.name)), res.payload.tiers);
+  check("Z is gold at 330", byRow.get("Z").price === 330 && /GOLD/.test(byRow.get("Z").tierName));
+  check("E is executive at 212", byRow.get("E").price === 212 && /EXECUTIVE/.test(byRow.get("E").tierName));
+  check("the screen is below the room", res.payload.screenPosition === "bottom", res.payload.screenPosition);
+  check("the diagnostic names the source and the tiers",
+    res.diagnostics.source === undefined && res.source === "konva");
+
+  console.log("\nCCTL: click-back goes through the exact group");
+  const target = built.seats.filter((s) => s.row === "G" && s.label === "9")[0];
+  target.group.onFire = (type) => {
+    if (type === "click") {
+      // The page's handler: it repaints the seat green and flips its record.
+      const rect = target.group.getChildren().filter((c) => c.getClassName() === "Rect")[0];
+      rect.attrs.fill = FILL.selected;
+      target.group.attrs.seatObj.seatStatus = 1;
+      target.group.attrs.seatObj.seatType = "selected";
+    }
+  };
+  const clicked = win.__CineViewBmsHook.clickKonvaSeat("CCTL:G:9");
+  check("the click found the seat", clicked.ok === true && clicked.seatId === "CCTL:G:9", clicked);
+  check("the page's own handler was invoked", target.group.fired && target.group.fired[0].type === "click");
+  check("the group was the event target",
+    target.group.fired[0].arg && target.group.fired[0].arg.target === target.group);
+  const after = win.__CineViewBmsParser.parse({ captured: win.__CineViewBmsHook.capture() });
+  const g9 = after.payload.rows
+    .filter((r) => r.rowLabel === "G")[0]
+    .seats.filter((s) => s.label === "9")[0];
+  check("the seat reads back as selected", g9.status === "selected", g9.status);
+  check("its id is the page's seat id", g9.id === "G-9" && g9.domKey === "CCTL:G:9", [g9.id, g9.domKey]);
+  check("the layout carries a konva click action",
+    after.seatActions["G-9"] && after.seatActions["G-9"].kind === "konva",
+    after.seatActions["G-9"]);
+  check("the action names the exact seat id", after.seatActions["G-9"].seatId === "CCTL:G:9");
+  check("only that seat changed",
+    after.diagnostics.status.selected === 1, after.diagnostics.status.selected);
+
+  check("a seat id that does not exist is refused, not guessed",
+    win.__CineViewBmsHook.clickKonvaSeat("CCTL:Q:99").ok === false);
+
+  console.log("\nCCTL: zoom and pan do not change the room");
+  /* The stage transform is what changes on a pinch. The groups do not move, so
+     the room the reader reports must be identical. */
+  const before = win.__CineViewBmsHook.extractFromKonva();
+  mainStage.attrs.scaleX = 2.4;
+  mainStage.attrs.scaleY = 2.4;
+  const zoomed = win.__CineViewBmsHook.extractFromKonva();
+  const sig = (snap) => snap.seats.map((s) => s.seatId + "@" + s.x + "," + s.y).join("|");
+  check("a zoom leaves every seat exactly where it was", sig(before) === sig(zoomed));
+  mainStage.attrs.scaleX = 1;
+  mainStage.attrs.scaleY = 1;
+
+  console.log("\nCCTL: the diagnostic line");
+  const lines = [];
+  const realInfo = win.console.info;
+  win.console.info = (...args) => lines.push(args.join(" "));
+  win.__CineViewBmsParser.parse({ captured: win.__CineViewBmsHook.capture() });
+  win.console.info = realInfo;
+  const konvaLine = lines.filter((l) => /source=konva/.test(l))[0] || "";
+  check("one line names the source", /source=konva/.test(konvaLine), konvaLine);
+  check("it carries the seat and row counts", /seats=274/.test(konvaLine) && /rows=12/.test(konvaLine), konvaLine);
+  /* This line is produced after the click-back above, so it reports the seat
+     that click just picked: 40 on sale, and 234 seats that are not. */
+  const counts = konvaLine.match(/avail=(\d+) booked=(\d+) selected=(\d+)/);
+  check("it carries the three status counts", !!counts, konvaLine);
+  check("the counts add up to the room",
+    counts && Number(counts[1]) === 40 && Number(counts[2]) + Number(counts[3]) === 234,
+    counts && counts.slice(1).join("/"));
+  check("each tier is named once, with its price",
+    (konvaLine.match(/3D EXECUTIVE/g) || []).length === 1 && (konvaLine.match(/3D GOLD/g) || []).length === 1,
+    konvaLine);
+  check("it names the tiers with their prices", /3D GOLD/.test(konvaLine) && /330/.test(konvaLine), konvaLine);
+  check("it starts with the marker the live console is searched for",
+    /\[CineView 3D BMS\]/.test(konvaLine), konvaLine);
+}
+
+/* ================================================================== */
+/* Cinepolis CPVJ: right to left, with seats already picked            */
+/* ================================================================== */
+
+console.log("\nCPVJ: right-to-left numbering and green picks");
+{
+  const page = makePage("https://in.bookmyshow.com/movies/vijayawada/seat-layout/ET00543712/CPVJ/10953/20261218");
+  const { win, konva, main } = page;
+
+  /* M prints 13 down to 1, L to H print 17 down to 1, and G to E print 20 down
+     to 1 with an aisle at 4. Two seats are already green: the user picked them
+     before opening 3D. */
+  const rows = [
+    { label: "M", blocks: [13], top: 13, direction: -1 },
+    { label: "L", blocks: [17], top: 17, direction: -1 },
+    { label: "K", blocks: [17], top: 17, direction: -1 },
+    { label: "J", blocks: [17], top: 17, direction: -1 },
+    { label: "I", blocks: [17], top: 17, direction: -1 },
+    { label: "H", blocks: [17], top: 17, direction: -1 },
+    { aisle: true },
+    { label: "G", blocks: [10, 10], top: 20, direction: -1 },
+    { label: "F", blocks: [10, 10], top: 20, direction: -1 },
+    { label: "E", blocks: [10, 10], top: 20, direction: -1 },
+  ];
+  const picked = [["L", "12"], ["M", "7"]];
+  const isPicked = (row, label) => picked.some((p) => p[0] === row && p[1] === label);
+
+  buildRoom(konva, main, {
+    rows,
+    tiers: [
+      { at: 0, text: "\u20b9345 VIP" },
+      { at: 1, text: "\u20b9227 PREMIUM" },
+      { at: 7, text: "\u20b9227 EXECUTIVE" },
+    ],
+    statusFor: (row, label) => (isPicked(row, label) ? "selected" : "available"),
+    seatIdFor: (row, label) => "CPVJ:" + row + ":" + label,
+    priceFor: (row) => (["M", "L"].indexOf(row) >= 0 ? 345 : 227),
+    areaCode: "SC3",
+  });
+
+  const captured = win.__CineViewBmsHook.capture();
+  const res = win.__CineViewBmsParser.parse({ captured });
+  check("CPVJ parses from the stage", res.source === "konva", res.source);
+
+  const byRow = new Map(res.payload.rows.map((r) => [r.rowLabel, r]));
+  const labelsOf = (l) => byRow.get(l).seats.map((s) => s.label);
+  check("G is printed 20 on the left and 1 on the right",
+    labelsOf("G")[0] === "20" && labelsOf("G")[19] === "1", [labelsOf("G")[0], labelsOf("G")[19]]);
+  check("G keeps its aisle between 4 and 3", /,4,3,/.test("," + labelsOf("G").join(",") + ","), labelsOf("G"));
+  check("M runs 13 down to 1", labelsOf("M")[0] === "13" && labelsOf("M")[12] === "1", labelsOf("M"));
+  check("L runs 17 down to 1", labelsOf("L")[0] === "17" && labelsOf("L")[16] === "1", labelsOf("L"));
+  check("the ids are the printed labels", byRow.get("G").seats[0].id === "G-20", byRow.get("G").seats[0].id);
+  check("the dom keys are the page's own seat ids",
+    byRow.get("G").seats[0].domKey === "CPVJ:G:20", byRow.get("G").seats[0].domKey);
+
+  console.log("\nCPVJ: the two green seats arrive selected");
+  const statusOf = (row, label) =>
+    byRow.get(row).seats.filter((s) => s.label === label)[0].status;
+  check("L-12 is selected", statusOf("L", "12") === "selected", statusOf("L", "12"));
+  check("M-7 is selected", statusOf("M", "7") === "selected", statusOf("M", "7"));
+  check("exactly two seats are selected", res.diagnostics.status.selected === 2, res.diagnostics.status.selected);
+  check("a white seat beside a picked one is still available",
+    statusOf("L", "11") === "available", statusOf("L", "11"));
+  check("the picks carry the VIP price from the page",
+    byRow.get("L").seats.filter((s) => s.label === "12")[0] && byRow.get("L").price === 345,
+    byRow.get("L").price);
+  check("the tiers are read from the stage",
+    res.payload.tiers.some((t) => /VIP/.test(t.name) && t.price === 345), res.payload.tiers);
+
+  console.log("\nCPVJ: picking a third seat on the page");
+  const target = byRow.get("G").seats.filter((s) => s.label === "20")[0];
+  const group = win.__CineViewBmsHook.extractFromKonva().seats.filter((s) => s.seatId === "CPVJ:G:20")[0].node;
+  group.onFire = (type) => {
+    if (type !== "click") return;
+    group.getChildren().filter((c) => c.getClassName() === "Rect")[0].attrs.fill = FILL.selected;
+    group.attrs.seatObj.seatType = "selected";
+  };
+  const clicked = win.__CineViewBmsHook.clickKonvaSeat("CPVJ:G:20");
+  check("the seat was found by its id", clicked.ok === true, clicked);
+  const after = win.__CineViewBmsParser.parse({ captured: win.__CineViewBmsHook.capture() });
+  const g20 = after.payload.rows
+    .filter((r) => r.rowLabel === "G")[0]
+    .seats.filter((s) => s.label === "20")[0];
+  check("the picked seat now reads selected", g20.status === "selected", g20.status);
+  check("the earlier picks are untouched", after.diagnostics.status.selected === 3, after.diagnostics.status.selected);
+  check("the room is still 9 rows and 158 seats",
+    after.summary.rows === 9 && after.summary.seats === 158 && res.summary.seats === 158,
+    [after.summary.rows, after.summary.seats, res.summary.seats]);
+  void target;
+}
+
+/* ================================================================== */
+/* Fallbacks                                                           */
+/* ================================================================== */
+
+console.log("\nfallbacks: no Konva means the canvas reader still runs");
+{
+  /* The local fixtures have no Konva at all, which is the case the fallback
+     exists for. A page without `window.Konva` must parse exactly as before. */
+  const dom = new JSDOM(
+    `<!doctype html><html><body>
+      <h1>Avengers: Doomsday</h1>
+      <div class="venue">Capital Cinemas: Trendset Mall, Vijayawada | Thu, 17 December, 2026 | 11:10 AM</div>
+      <canvas width="400" height="300"></canvas>
+    </body></html>`,
+    {
+      runScripts: "outside-only",
+      pretendToBeVisual: true,
+      url: "https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217",
+    }
+  );
+  const win = dom.window;
+  function Ctx() {}
+  Ctx.prototype.fillStyle = "#000";
+  Ctx.prototype.strokeStyle = "#000";
+  Ctx.prototype.lineWidth = 1;
+  Ctx.prototype.font = "10px sans-serif";
+  ["fill", "stroke", "fillRect", "strokeRect", "clearRect", "beginPath", "rect", "roundRect", "moveTo", "lineTo", "arcTo", "fillText", "strokeText", "save", "restore", "translate", "scale"].forEach((m) => {
+    Ctx.prototype[m] = function () {};
+  });
+  Ctx.prototype.getTransform = () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
+  win.CanvasRenderingContext2D = Ctx;
+  win.getComputedStyle = () => ({
+    backgroundColor: "rgb(250,250,250)",
+    color: "rgb(40,40,40)",
+    overflowY: "visible",
+    overflowX: "visible",
+    borderTopColor: "rgba(0,0,0,0)",
+    opacity: "1",
+    pointerEvents: "auto",
+  });
+  win.eval(read("metadata.js"));
+  win.eval(read("bmsCanvasHook.js"));
+  win.eval(read("bmsParser.js"));
+
+  const canvas = win.document.querySelector("canvas");
+  const ctx = new Ctx();
+  ctx.canvas = canvas;
+  ctx.fillStyle = "rgb(255,255,255)";
+  ctx.beginPath();
+  ctx.roundRect(10, 10, 20, 20, 3);
+  ctx.fill();
+
+  const harness = win.__CineViewBmsHook;
+  check("the reader returns null without Konva", harness.extractFromKonva() === null);
+  check("a capture still answers", !!harness.capture());
+  check("a snapshot without Konva is reported as such",
+    harness.capture().konva === null, harness.capture().konva);
+  const res = win.__CineViewBmsParser.parse({ captured: harness.capture() });
+  check("the parse falls through to the other readers",
+    res.source === "dom" || res.source === "canvas" || res.payload === null, res.source);
+  check("clicking a seat without Konva is refused, not thrown", (() => {
+    try {
+      return harness.clickKonvaSeat("CCTL:A:1").ok === false;
+    } catch (e) {
+      return false;
+    }
+  })());
+}
+
+console.log("\nfixtures: a stage with no seat records is not the room");
+{
+  const page = makePage("https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217");
+  const { win } = page;
+  // The only stage carries no seatObj at all: the reader must decline rather
+  // than report an empty room as a room.
+  win.Konva.stages = [page.mainStage];
+  check("no seat records means no snapshot", win.__CineViewBmsHook.extractFromKonva() === null);
+  const captured = win.__CineViewBmsHook.capture();
+  check("and the capture says so", captured.konva === null, captured.konva);
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

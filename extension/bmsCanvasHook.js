@@ -41,12 +41,21 @@
   "use strict";
 
   /* Only the seat-layout route, and only once. */
+  /**
+   * The seat-layout route is where the room is. The hook now reads the Konva
+   * scene graph as well as wrapping canvas calls, so it no longer needs a
+   * canvas implementation to be present: a page that has not constructed one
+   * yet, or a test harness that stubs none, still gets the reader.
+   */
   var PATH_OK = /\/seat-?layout(\/|$|\?)/i;
   if (!PATH_OK.test(location.pathname + location.search)) return;
   if (window.__CineViewBmsHook) return;
 
   var REQUEST = "cineview:bms-capture-request";
   var RESPONSE = "cineview:bms-capture-response";
+  /** Click one seat by id, on the page's own seat handler. */
+  var CLICK_REQUEST = "cineview:bms-click-seat";
+  var CLICK_RESPONSE = "cineview:bms-click-seat-response";
 
   /** Guard against a page that paints forever: bound the per-frame arrays. */
   var MAX_SHAPES = 6000;
@@ -407,8 +416,10 @@
   /* Wrapping                                                            */
   /* ------------------------------------------------------------------ */
 
-  var proto = window.CanvasRenderingContext2D && window.CanvasRenderingContext2D.prototype;
-  if (!proto) return;
+  /* With no canvas implementation the wrapping is skipped rather than the whole
+     hook: the Konva reader and the click bridge below do not need a context,
+     and a page that draws its map with Konva may never create one. */
+  var proto = (window.CanvasRenderingContext2D && window.CanvasRenderingContext2D.prototype) || {};
 
   var originals = {};
 
@@ -727,6 +738,495 @@
   });
 
   /* ------------------------------------------------------------------ */
+  /* Konva scene graph: the exact seats, not a guess at the draw calls   */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * BookMyShow draws its seat map with Konva, and every seat is a `Group`
+   * carrying the page's own decoded seat record on `attrs.seatObj`. Reading the
+   * scene graph is therefore exact where scraping draw calls was a
+   * reconstruction: the seat id, the printed number, the row, the price, the
+   * status and the seat's unzoomed position all arrive as data.
+   *
+   * It is also immune to the things that broke capture: a zoom, a pan, a
+   * showtime switch or a mobile re-layout changes the stage transform, not the
+   * groups, so a snapshot taken at any moment describes the same room. The
+   * canvas parser stays as the fallback for a build with no `window.Konva`
+   * (the local fixtures, and any A/B build that is not Konva).
+   */
+
+  /** Solid green: BookMyShow's "you have picked this one". */
+  var KONVA_GREEN = /^#(?:1fad3e|1ea83c|2dc44d|23a942|0f9d3f)$/i;
+
+  function rgba(value) {
+    return parseColor(value);
+  }
+
+  function isKonvaGreen(value) {
+    var c = rgba(value);
+    if (!c) return false;
+    if (c[3] !== undefined && c[3] < 0.5) return false;
+    // A near-white fill is an on-sale seat, never a picked one.
+    if (Math.min(c[0], c[1], c[2]) >= 235) return false;
+    return c[1] > c[0] + 25 && c[1] > c[2] + 25;
+  }
+
+  function isKonvaNearWhite(value) {
+    var c = rgba(value);
+    if (!c) return false;
+    return Math.min(c[0], c[1], c[2]) >= 235;
+  }
+
+  function isKonvaGrey(value) {
+    var c = rgba(value);
+    if (!c) return false;
+    if (c[3] !== undefined && c[3] < 0.5) return false;
+    var spread = Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2]);
+    if (spread > 18) return false;
+    var l = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114;
+    return l >= 140 && l <= 246;
+  }
+
+  /**
+   * The status BookMyShow means, from its own record first and the drawing
+   * second.
+   *
+   * `seatStatus` is 1 for on sale and 2 for taken. A picked seat is status 1
+   * with a solid green fill, which is why the fill is checked before anything
+   * else: it is the only signal that distinguishes "you chose it" from "it is
+   * for sale".
+   */
+  function konvaStatus(seatObj, fill, stroke, seatType) {
+    var type = String(seatType || "");
+    if (isKonvaGreen(fill)) return "selected";
+    if (/selected/i.test(type)) return "selected";
+    var status = Number(seatObj && seatObj.seatStatus);
+    if (status === 2) return "booked";
+    if (/booked|sold|held|unavailable|blocked/i.test(type)) return "booked";
+    if (/available|bestseller/i.test(type)) return "available";
+    // Sold boxes are a flat light grey with no seat hairline; an on-sale box is
+    // white and carries a green or amber border.
+    var strokedGreen = false;
+    var sc = rgba(stroke);
+    if (sc) {
+      var amber = sc[0] > 180 && sc[1] > 110 && sc[2] < 115;
+      var green = sc[1] > sc[0] + 18 && sc[1] > sc[2] + 18;
+      strokedGreen = green || amber;
+    }
+    if (!strokedGreen && isKonvaGrey(fill) && !isKonvaNearWhite(fill)) return "booked";
+    if (status === 1) return "available";
+    if (isKonvaNearWhite(fill)) return "available";
+    return "available";
+  }
+
+  /** Konva's own stage list, or [] when the page is not using it. */
+  function konvaStages() {
+    try {
+      var K = window.Konva;
+      return K && Array.isArray(K.stages) ? K.stages : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function stageArea(stage) {
+    try {
+      var w = typeof stage.width === "function" ? stage.width() : 0;
+      var h = typeof stage.height === "function" ? stage.height() : 0;
+      return (w || 0) * (h || 0);
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  /** Every descendant node of a stage, depth first, without recursing forever. */
+  function konvaNodes(root) {
+    var out = [];
+    function walk(node, depth) {
+      if (!node || depth > 24) return;
+      out.push(node);
+      var children = [];
+      try {
+        children = typeof node.getChildren === "function" ? node.getChildren() : node.children || [];
+      } catch (e) {
+        children = [];
+      }
+      for (var i = 0; i < children.length; i++) walk(children[i], depth + 1);
+    }
+    var stages = root ? [root] : [];
+    for (var s = 0; s < stages.length; s++) {
+      var layers = [];
+      try {
+        layers = typeof stages[s].getChildren === "function" ? stages[s].getChildren() : [];
+      } catch (e) {
+        layers = [];
+      }
+      for (var l = 0; l < layers.length; l++) walk(layers[l], 0);
+    }
+    return out;
+  }
+
+  /** The child of a seat group that is drawn, by class name where available. */
+  function seatParts(group) {
+    var rect = null;
+    var text = null;
+    var children = [];
+    try {
+      children = typeof group.getChildren === "function" ? group.getChildren() : group.children || [];
+    } catch (e) {
+      children = [];
+    }
+    for (var i = 0; i < children.length; i++) {
+      var c = children[i];
+      var name = "";
+      try {
+        name = typeof c.getClassName === "function" ? c.getClassName() : c.className || "";
+      } catch (e) {
+        name = "";
+      }
+      if (!rect && /rect/i.test(name)) rect = c;
+      if (!text && /text/i.test(name)) text = c;
+    }
+    return { rect: rect, text: text };
+  }
+
+  function num(value, fallback) {
+    var n = Number(value);
+    return isFinite(n) ? n : fallback;
+  }
+
+  function nodeText(node) {
+    try {
+      return typeof node.text === "function" ? String(node.text() || "") : String(node.attrs && node.attrs.text ? node.attrs.text : "");
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function attrOf(node, name) {
+    try {
+      return node && node.attrs ? node.attrs[name] : undefined;
+    } catch (e) {
+      return undefined;
+    }
+  }
+
+  /**
+   * Read the whole room from the Konva scene graph.
+   *
+   * Returns null when there is no Konva stage with seats, so the caller falls
+   * through to the canvas parser without a second thought. Otherwise it returns
+   * the seats, the tier headers, the screen caption and which stage they came
+   * from, all in unzoomed stage coordinates.
+   */
+  function extractFromKonva() {
+    var stages = konvaStages();
+    if (!stages.length) return null;
+
+    /* Two stages carry drawings in a Konva seat map: the little preview in the
+       corner and the room itself. Only the room has seat groups, and if a build
+       splits the room across stages the largest one is the room. */
+    var candidates = [];
+    for (var s = 0; s < stages.length; s++) {
+      var stage = stages[s];
+      var nodes = konvaNodes(stage);
+      var seatGroups = [];
+      for (var n = 0; n < nodes.length; n++) {
+        var node = nodes[n];
+        if (node === stage) continue;
+        if (attrOf(node, "seatObj")) seatGroups.push(node);
+      }
+      if (seatGroups.length) {
+        candidates.push({ stage: stage, nodes: nodes, seatGroups: seatGroups, area: stageArea(stage), index: s });
+      }
+    }
+    if (!candidates.length) return null;
+    candidates.sort(function (a, b) {
+      return b.seatGroups.length - a.seatGroups.length || b.area - a.area;
+    });
+    var chosen = candidates[0];
+
+    var seats = [];
+    var accessibleAt = 0;
+    for (var g = 0; g < chosen.seatGroups.length; g++) {
+      var group = chosen.seatGroups[g];
+      var seatObj = attrOf(group, "seatObj") || {};
+      var parts = seatParts(group);
+      var rect = parts.rect;
+      var text = parts.text;
+
+      var rectX = rect ? num(rect.x(), 0) : 0;
+      var rectY = rect ? num(rect.y(), 0) : 0;
+      var x = num(group.x(), 0) + rectX;
+      var y = num(group.y(), 0) + rectY;
+      var width = rect ? num(rect.width(), num(attrOf(rect, "width"), 0)) : 0;
+      var height = rect ? num(rect.height(), num(attrOf(rect, "height"), 0)) : 0;
+      if (!width) width = num(attrOf(group, "width"), 22);
+      if (!height) height = num(attrOf(group, "height"), 22);
+
+      var fill = attrOf(rect, "fill");
+      var stroke = attrOf(rect, "stroke");
+      var seatType = seatObj.seatType === undefined ? attrOf(group, "seatType") : seatObj.seatType;
+
+      var rowLabel = String(
+        seatObj.rowNumber === undefined || seatObj.rowNumber === null ? "" : seatObj.rowNumber
+      ).trim();
+      var printed = seatObj.displaySeatNumber;
+      if (printed === undefined || printed === null || String(printed).trim() === "") {
+        printed = seatObj.cinemaSeatNumber;
+      }
+      if ((printed === undefined || printed === null || String(printed).trim() === "") && text) {
+        printed = nodeText(text);
+      }
+      var label = String(printed === undefined || printed === null ? "" : printed).trim();
+
+      var status = konvaStatus(seatObj, fill, stroke, seatType);
+      var accessible = false;
+      if (!label) {
+        // A wheelchair space prints no number at all: the icon is a drawing.
+        accessible = true;
+        accessibleAt += 1;
+        label = "W" + accessibleAt;
+      }
+
+      seats.push({
+        seatId: String(
+          seatObj.seatId || attrOf(group, "id") || attrOf(group, "name") || rowLabel + "-" + label
+        ),
+        rowLabel: rowLabel,
+        label: label,
+        accessible: accessible,
+        price: Number(seatObj.curPrice) || 0,
+        x: Math.round(x * 100) / 100,
+        y: Math.round(y * 100) / 100,
+        width: Math.round(width * 100) / 100,
+        height: Math.round(height * 100) / 100,
+        fill: fill || null,
+        stroke: stroke || null,
+        status: status,
+        seatStatus: seatObj.seatStatus === undefined ? null : seatObj.seatStatus,
+        seatType: seatType === undefined ? null : seatType,
+        areaCode: seatObj.areaCode === undefined ? null : seatObj.areaCode,
+        node: group,
+      });
+    }
+
+    /* Tier headers and the screen caption live on the same stage as plain
+       `Text` and `Image` nodes. A `Text` inside a seat group is that seat's
+       number and is skipped, which is what keeps `17` from reading as a price. */
+    var tiers = [];
+    var screen = null;
+    var seatNodeSet = [];
+    for (var sn = 0; sn < chosen.seatGroups.length; sn++) seatNodeSet.push(chosen.seatGroups[sn]);
+
+    function insideSeat(node) {
+      var p = node;
+      for (var d = 0; d < 12 && p; d++) {
+        if (seatNodeSet.indexOf(p) >= 0) return true;
+        try {
+          p = typeof p.getParent === "function" ? p.getParent() : p.parent;
+        } catch (e) {
+          return false;
+        }
+      }
+      return false;
+    }
+
+    for (var tn = 0; tn < chosen.nodes.length; tn++) {
+      var tnode = chosen.nodes[tn];
+      if (insideSeat(tnode)) continue;
+      var className = "";
+      try {
+        className = typeof tnode.getClassName === "function" ? tnode.getClassName() : "";
+      } catch (e) {
+        className = "";
+      }
+      if (/^Text$/i.test(className) || /text/i.test(className)) {
+        var content = nodeText(tnode).trim();
+        if (!content) continue;
+        if (/(?:₹|rs\.?)\s*\d/i.test(content) && content.length < 60) {
+          tiers.push({ text: content, x: num(tnode.x(), 0), y: num(tnode.y(), 0) });
+        } else if (/all eyes this way|screen this way|screen/i.test(content) && content.length < 80) {
+          if (!screen) screen = { text: content, x: num(tnode.x(), 0), y: num(tnode.y(), 0), source: "text" };
+        }
+      }
+      if (!screen && /image/i.test(className)) {
+        var alt = String(attrOf(tnode, "alt") || "");
+        if (/screen/i.test(alt)) {
+          screen = { text: alt, x: num(tnode.x(), 0), y: num(tnode.y(), 0), source: "image" };
+        }
+      }
+    }
+
+    var stageBox = { width: 0, height: 0, left: 0, top: 0 };
+    try {
+      stageBox.width = typeof chosen.stage.width === "function" ? chosen.stage.width() : 0;
+      stageBox.height = typeof chosen.stage.height === "function" ? chosen.stage.height() : 0;
+      var container = typeof chosen.stage.container === "function" ? chosen.stage.container() : null;
+      if (container && typeof container.getBoundingClientRect === "function") {
+        var cr = container.getBoundingClientRect();
+        stageBox.left = cr.left;
+        stageBox.top = cr.top;
+        if (!stageBox.width) stageBox.width = cr.width;
+        if (!stageBox.height) stageBox.height = cr.height;
+      }
+    } catch (e) {
+      /* a detached stage still has usable node coordinates */
+    }
+
+    return {
+      seats: seats,
+      tiers: tiers,
+      screen: screen,
+      stage: {
+        index: chosen.index,
+        area: chosen.area,
+        width: stageBox.width,
+        height: stageBox.height,
+        left: stageBox.left,
+        top: stageBox.top,
+        groups: chosen.seatGroups.length,
+        stages: stages.length,
+        unscaled: true,
+      },
+      href: location.href,
+      at: Date.now(),
+    };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Konva click-back                                                    */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * Click a seat on the page by its `seatId`.
+   *
+   * The 3D seat and the page's seat share one id, so the exact group is found
+   * rather than guessed from a coordinate: a zoom, a pan or a scroll cannot
+   * land the click on the wrong row. The group is asked to handle its own click
+   * first, because that is the page's real handler; only when the page ignores
+   * it does the pointer sequence get dispatched at the seat's live position on
+   * screen. The caller re-reads the room afterwards, so the outcome is whatever
+   * the page actually did, never what was assumed.
+   */
+  function clickKonvaSeat(seatId) {
+    var want = String(seatId || "");
+    if (!want) return { ok: false, reason: "no seat id" };
+    var stages = konvaStages();
+    var chosen = null;
+    for (var s = 0; s < stages.length && !chosen; s++) {
+      var nodes = konvaNodes(stages[s]);
+      for (var n = 0; n < nodes.length; n++) {
+        var node = nodes[n];
+        var obj = attrOf(node, "seatObj");
+        if (!obj) continue;
+        var id = String(obj.seatId || attrOf(node, "id") || "");
+        if (id === want) {
+          chosen = { stage: stages[s], group: node, seatObj: obj };
+          break;
+        }
+      }
+    }
+    if (!chosen) return { ok: false, reason: "seat not found" };
+
+    var before = konvaStatus(chosen.seatObj, attrOf(seatParts(chosen.group).rect, "fill"), null, chosen.seatObj.seatType);
+    var group = chosen.group;
+
+    // The page's own handler, with a real event, so its bookkeeping stays sane.
+    try {
+      var evt = null;
+      try {
+        evt = new MouseEvent("click", { bubbles: true, cancelable: true });
+      } catch (e) {
+        evt = { type: "click" };
+      }
+      var fireArg = { evt: evt, target: group, currentTarget: group };
+      if (typeof group.fire === "function") {
+        group.fire("click", fireArg, true);
+        group.fire("tap", fireArg, true);
+      }
+    } catch (e) {
+      /* fall through to the pointer sequence */
+    }
+
+    // A seat drawn on a canvas has no DOM node: the pointer sequence is the
+    // only path, and it has to be at the seat's live position.
+    var point = null;
+    try {
+      var rectNode = seatParts(group).rect || group;
+      var box = rectNode.getClientRect ? rectNode.getClientRect() : null;
+      var container = typeof chosen.stage.container === "function" ? chosen.stage.container() : null;
+      var cb = container && container.getBoundingClientRect ? container.getBoundingClientRect() : null;
+      if (box && cb) {
+        point = { x: cb.left + box.x + box.width / 2, y: cb.top + box.y + box.height / 2 };
+      } else if (cb) {
+        point = { x: cb.left + cb.width / 2, y: cb.top + cb.height / 2 };
+      }
+    } catch (e) {
+      point = null;
+    }
+
+    if (point) {
+      var base = {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        clientX: point.x,
+        clientY: point.y,
+        button: 0,
+        buttons: 1,
+        pointerId: 1,
+        pointerType: "mouse",
+        isPrimary: true,
+        view: window,
+      };
+      var target = null;
+      try {
+        target = typeof chosen.stage.container === "function" ? chosen.stage.container() : null;
+      } catch (e) {
+        target = null;
+      }
+      if (target && target.dispatchEvent) {
+        ["pointerover", "pointerenter", "pointermove", "pointerdown", "mousedown"].forEach(function (type) {
+          try {
+            var ctor = type.indexOf("pointer") === 0 && typeof PointerEvent === "function" ? PointerEvent : MouseEvent;
+            target.dispatchEvent(new ctor(type, base));
+          } catch (e) {
+            /* ignore */
+          }
+        });
+        if (typeof target.click === "function" && target instanceof HTMLElement) {
+          try {
+            target.dispatchEvent(new MouseEvent("click", base));
+          } catch (e) {
+            /* ignore */
+          }
+        }
+        ["pointerup", "mouseup"].forEach(function (type) {
+          try {
+            var ctor = type.indexOf("pointer") === 0 && typeof PointerEvent === "function" ? PointerEvent : MouseEvent;
+            target.dispatchEvent(new ctor(type, base));
+          } catch (e) {
+            /* ignore */
+          }
+        });
+      }
+    }
+
+    return { ok: true, seatId: want, before: before, point: point, stage: chosen.stage.index };
+  }
+
+  /** The status of one seat by id, for the caller's before/after comparison. */
+  function seatStatusById(seatId) {
+    var snap = extractFromKonva();
+    if (!snap) return null;
+    for (var i = 0; i < snap.seats.length; i++) {
+      if (snap.seats[i].seatId === String(seatId)) return snap.seats[i].status;
+    }
+    return null;
+  }
+
+  /* ------------------------------------------------------------------ */
   /* Request bridge                                                      */
   /* ------------------------------------------------------------------ */
 
@@ -740,6 +1240,12 @@
    */
   function capture() {
     var out = [];
+    var konva = null;
+    try {
+      konva = extractFromKonva();
+    } catch (e) {
+      konva = null;
+    }
     for (var i = 0; i < canvases.length; i++) {
       var rec = canvases[i];
       // A reset flag describes the canvas's history at the moment of the read;
@@ -778,14 +1284,41 @@
         texts: frame.texts,
       });
     }
-    return { type: RESPONSE, canvases: out, href: location.href, at: Date.now() };
+    return {
+      type: RESPONSE,
+      // The scene graph, when the page uses Konva. This is the exact room, and
+      // the parser prefers it over anything reconstructed from draw calls.
+      konva: konva,
+      canvases: out,
+      href: location.href,
+      at: Date.now(),
+    };
   }
 
   window.addEventListener("message", function (event) {
     var data = event && event.data;
-    if (!data || data.type !== REQUEST) return;
+    if (!data) return;
+    if (data.type !== REQUEST && data.type !== CLICK_REQUEST) return;
     // Answer only the same document, and only with read-only data.
     if (event.source !== window) return;
+
+    if (data.type === CLICK_REQUEST) {
+      var clicked;
+      try {
+        clicked = clickKonvaSeat(data.seatId);
+      } catch (e) {
+        clicked = { ok: false, reason: String(e && e.message) };
+      }
+      clicked.type = CLICK_RESPONSE;
+      clicked.requestId = data.requestId;
+      try {
+        window.postMessage(clicked, "*");
+      } catch (e) {
+        /* a failed reply is not a failed click */
+      }
+      return;
+    }
+
     var payload;
     try {
       payload = capture();
@@ -802,8 +1335,14 @@
    */
   window.__CineViewBmsHook = {
     capture: capture,
+    extractFromKonva: extractFromKonva,
+    clickKonvaSeat: clickKonvaSeat,
+    seatStatusById: seatStatusById,
+    konvaStatus: konvaStatus,
     REQUEST: REQUEST,
     RESPONSE: RESPONSE,
+    CLICK_REQUEST: CLICK_REQUEST,
+    CLICK_RESPONSE: CLICK_RESPONSE,
     parseColor: parseColor,
     _original: originals,
   };
