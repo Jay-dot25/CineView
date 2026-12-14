@@ -197,7 +197,7 @@ export default function HUD() {
               <div className="mt-2 border-t border-ink-700 pt-2">
                 <div className="flex items-baseline justify-between gap-2">
                   <p className="truncate text-[11px] font-semibold text-paper-50">
-                    Row {focusedSeat.row} · Seat {focusedSeat.number}
+                    Row {focusedSeat.row} · Seat {focusedSeat.label || focusedSeat.number}
                   </p>
                   <span className="shrink-0 font-mono text-[9px] uppercase tracking-wide text-slate-500">
                     {focusedSeat.tierLabel}
@@ -272,7 +272,7 @@ export default function HUD() {
             <div className="border-t border-ink-700 p-2">
               <div className="flex items-baseline justify-between gap-2">
                 <p className="truncate text-[11px] font-semibold text-paper-50">
-                  Row {focusedSeat.row} · Seat {focusedSeat.number}
+                  Row {focusedSeat.row} · Seat {focusedSeat.label || focusedSeat.number}
                 </p>
                 <span className="shrink-0 font-mono text-[9px] uppercase tracking-wide text-slate-500">
                   {focusedSeat.tierLabel}
@@ -307,12 +307,12 @@ export default function HUD() {
                   {summary.seats.map((s) => (
                     <li key={s.id}>
                       <span className="inline-flex h-6 items-center border border-ink-600 bg-ink-800 pl-1.5 font-mono text-[10px] text-paper-100">
-                        {s.row}-{s.number}
+                        {s.row}-{s.label || s.number}
                         <button
                           type="button"
                           onClick={() => deselectSeat(s.id)}
-                          aria-label={`Remove seat ${s.row} ${s.number}`}
-                          title={`Remove seat ${s.row}-${s.number}`}
+                          aria-label={`Remove seat ${s.row} ${s.label || s.number}`}
+                          title={`Remove seat ${s.row}-${s.label || s.number}`}
                           className="ml-1 grid h-6 w-5 place-items-center text-slate-400 transition-colors duration-100 hover:text-crimson-300"
                         >
                           <CloseIcon size={10} />

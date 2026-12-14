@@ -26,6 +26,7 @@ district.in seat layout                  /embed (Next.js route)
 | District's aisles survive | spacer cells are rejected before measuring, and columns come from the fixed cell grid, so a 2 cell aisle is two missing columns, not one |
 | No guessed seat status | `statusFor()` requires a disabled mark, a booked class/aria token, or a fill that differs from both reference fills |
 | A saved layout cannot go stale | cache entries carry a structural fingerprint and a schema version; a mismatch or an old version is a miss |
+| A saved layout belongs to one hall | the key carries the BookMyShow venue code, and a hit must match the live row and seat counts |
 
 ## Install (unpacked)
 
@@ -95,15 +96,36 @@ status. That is what makes a repeat visit instant and, more importantly, immune
 to a page that virtualises rows while you scroll.
 
 ```
-key      normalize(theatreName) + "::" + normalize(screenName)
+bms:{venueCode}:{normalize(theatreName)}:{normalize(screenName)}
+district:{normalize(theatreName)}:{normalize(screenName)}
 value    savedScreens[key] = {
-           theatreKey, theatreName, screenName, savedAt,
+           theatreKey, theatreName, screenName, venueCode, savedAt,
            structure: { screenPosition, tiers, columns, rowCount, seatCount,
                         fingerprint, rows: [{ rowLabel, rowIndex,
                         hasCrossAisleBefore, tierName, price,
                         seats: [{ id, label, colIndex }] }] }
          }
 ```
+
+The venue code is the fourth segment of a BookMyShow seat-layout URL:
+
+```
+in.bookmyshow.com/movies/{city}/seat-layout/{eventCode}/{venueCode}/{sessionCode}/{date}
+                                                                 ^^^^^^^^
+```
+
+- **Why the code**: Cinepolis PVP Square Mall (`CPVJ`) and Capital Cinemas
+  Trendset Mall (`CCTL`) both print `SC 3`, so a key of theatre and screen
+  served one venue the other's saved room. The code is the only identifier
+  BookMyShow guarantees.
+- **No key, no cache**: a missing or generic venue name (`Unknown theatre`,
+  `bookmyshow.com`, `district.in`) and a BookMyShow URL with no venue code all
+  produce no key at all. The room is parsed fresh and not saved; a shared
+  fallback entry is exactly how one hall's seats reach another.
+- **Shape guard**: a hit is only usable when the cached `rowCount` and
+  `seatCount` match the live frame. Two venues printing the same screen name
+  cannot agree on 20 rows of 274 seats, and a truncated capture is caught the
+  same way. A mismatch discards the entry and parses fresh.
 
 - **Hit**: the viewer receives the cached geometry with the live status map
   merged in, and the header shows a `Saved layout` badge. Seats the live parse
@@ -116,6 +138,41 @@ value    savedScreens[key] = {
   longer matches and the entry is treated as a miss. Stale chairs never render.
 - The popup lists every saved screen with row and seat counts, and offers
   per-entry delete and Clear saved screens.
+
+## Seats the user already picked
+
+BookMyShow lets a user choose seats before pressing **View in 3D**, and those
+picks are what they opened the viewer to look at.
+
+- The parser reports them as `selected`, reading the solid medium green BMS
+  paints a picked seat (`#1ea83c` to `#2dc44d`, `g > r + 20 && g > b + 20`,
+  alpha >= 0.5). An on-sale seat is the other way round: a white fill with a
+  green or amber hairline, so the two never trade places.
+- A repaint of one seat, with no `clearRect`, updates that seat's fill in the
+  last full frame instead of being lost: the hook overlays the burst by
+  position, so a single click on the page flips one chair in the 3D room.
+- `/embed` turns each `selected` seat into a real store selection: it appears in
+  the 2D map, the 3D hall and the bottom bar with its own price and Seat Quality
+  Score, and can be removed one chip at a time.
+- One or more picks opens the viewer in **Seat View** focused on the first of
+  them; zero picks opens in **Aerial**. The two are never confused, because a
+  camera inside the hall with no seat to sit in shows nothing.
+- A re-scan preserves the user's selection and never re-adds the page's original
+  picks, since the user may have removed them on purpose.
+
+## Seat numbers are printed, not generated
+
+A seat's label is the `fillText` string the page drew inside its box, and the id
+is built from it. Deriving the number from the grid column is wrong on any hall
+that numbers right to left: Cinepolis PVP Square Mall prints `20` on the
+leftmost seat of a row and `1` on the rightmost, and rows restart their count
+across aisles. `M` runs `13` to `1`, `L` to `H` run `17` to `1`, and `G` to `E`
+run `20` to `4`, an aisle, then `3` to `1`. A duplicate label inside one row is
+disambiguated in the id only, never in the label.
+
+Front-row wheelchair spaces carry no number at all, just an icon in a
+green-bordered box. They are kept as `W1`, `W2` and placed by their drawn
+position rather than at the end of the row.
 
 ## Message contract
 

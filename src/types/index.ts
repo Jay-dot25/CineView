@@ -30,6 +30,14 @@ export interface GridSeatCell {
   kind: "seat";
   /** Number printed on the seat (may restart per block in real halls). */
   number: number;
+  /**
+   * The printed label, when it is not a plain number.
+   *
+   * A hall that numbers right to left prints `20` where the grid column is 1,
+   * and a wheelchair space prints `W1`. The id and the label both come from
+   * here, never from the column, so the map shows what the hall shows.
+   */
+  label?: string;
   /** Tier id, resolves a price, chair category and colour. */
   tier: string;
 }
@@ -107,6 +115,8 @@ export interface Seat {
   id: string;
   row: string;
   number: number;
+  /** Printed label exactly as the seat is sold (`"20"`, `"W1"`). */
+  label: string;
   category: SeatCategory;
   /** Tier id + printed label + price (kept on the seat for 2D/3D parity). */
   tier: string;

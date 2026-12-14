@@ -39,8 +39,11 @@ const SceneCanvas = dynamic(() => import("@/components/SceneCanvas"), {
  *   4. the host may post `CINEVIEW_TOGGLE_SEAT` when the user clicks a seat on
  *      the page's own 2D map, keeping both directions in sync.
  *
- * Selection always starts empty. A layout arriving from the page never carries
- * a stale selection with it: zero seats on the page means zero seats here.
+ * Selection starts as the page left it. Seats the user already picked on
+ * BookMyShow arrive as `selected` and are hydrated into the store, so the 2D
+ * map, the 3D hall and the bottom bar agree with the page from the first
+ * frame, and the camera opens in Seat View on the first of them. Zero seats on
+ * the page still means zero seats here: nothing is invented.
  * ---------------------------------------------------------------------------
  */
 export default function EmbedApp() {

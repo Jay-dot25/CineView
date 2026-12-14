@@ -11,11 +11,20 @@
  * and the time it was saved. Seat status is never cached, because it is the one
  * thing that is guaranteed to be stale.
  *
- *   key      normalize(theatreName) + "::" + normalize(screenName)
+ *   key      site:venueCode:normalize(theatreName):normalize(screenName)
  *   value    savedScreens[key] = { structure, savedAt, ... }
  *
  * On a hit the viewer receives the saved geometry with the live status map
  * merged in, and the UI shows a "Saved layout" badge plus a Re-scan action.
+ *
+ * The venue code is the whole point of the first key segment. BookMyShow
+ * identifies a venue by a four letter code (`CCTL` for Capital Cinemas
+ * Trendset Mall, `CPVJ` for Cinepolis PVP Square Mall) and two venues in the
+ * same city can print the same screen name, so a key without it served
+ * Cinepolis a saved Capital Cinemas room: 274 seats of the wrong hall. A name
+ * alone is also not enough because it is scraped text that can be missing or
+ * generic, which is why a key that cannot be built with confidence is refused
+ * outright instead of falling back to a shared bucket.
  * ---------------------------------------------------------------------------
  */
 (function () {
@@ -31,11 +40,15 @@
    * `VijayawadaLogin` that no lookup will ever produce again.
    * v3 was saved from a BookMyShow capture that kept two frames side by side,
    * so entries exist with 339 seats, a duplicated row Z and no walkways.
+   * v4 was keyed on theatre name and screen only, so Cinepolis PVP Square Mall
+   * (`CPVJ`) was served the room saved from Capital Cinemas Trendset Mall
+   * (`CCTL`): the two print the same screen name. v5 keys on the site and the
+   * BookMyShow venue code as well.
    *
    * Bumping the version invalidates every older entry on sight, so a stale
    * cache can never outlive the bug that produced it.
    */
-  var CACHE_VERSION = 4;
+  var CACHE_VERSION = 5;
   var MAX_ENTRIES = 40;
 
   /* A test or the service worker can swap the backing store. */
@@ -131,10 +144,93 @@
       .trim();
   }
 
-  function keyFor(theatreName, screenName) {
-    var t = normalize(theatreName) || "unknown theatre";
-    var s = normalize(screenName) || "default screen";
-    return t + "::" + s;
+  /**
+   * Names that are never a venue, however convincingly they arrive.
+   *
+   * `bookmyshow.com` is what a header scrape produces when it read the site's
+   * own title, and "Unknown theatre" is what the old fallback wrote. Keying on
+   * either one files every venue under a single entry, which is exactly the
+   * contamination this key exists to prevent.
+   */
+  var GENERIC_NAMES = [
+    "unknown theatre",
+    "unknown theater",
+    "unknown venue",
+    "unknown screen",
+    "default screen",
+    "bookmyshow",
+    "book my show",
+    "district",
+    "district in",
+    "cinema",
+    "theatre",
+    "theater",
+    "venue",
+  ];
+
+  /** A name that identifies exactly one venue, or "" when it cannot. */
+  function venueName(theatreName) {
+    var raw = String(theatreName || "").trim();
+    // A hostname is not a venue: scraping the site title instead of the venue
+    // line used to file every hall under `bookmyshow.com`.
+    if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(raw)) return "";
+    var t = normalize(raw);
+    if (!t) return "";
+    if (GENERIC_NAMES.indexOf(t) >= 0) return "";
+    return t;
+  }
+
+  /** BookMyShow's four letter venue code, or "" when the URL does not carry one. */
+  function venueCodeOf(rawUrl) {
+    var url;
+    try {
+      url = typeof rawUrl === "string" ? new URL(rawUrl) : rawUrl;
+    } catch (e) {
+      return "";
+    }
+    if (!url) return "";
+    var parts = String(url.pathname || "").split("/").filter(Boolean);
+    var at = -1;
+    for (var i = 0; i < parts.length; i++) {
+      if (/^seat-?layout$/i.test(parts[i])) {
+        at = i;
+        break;
+      }
+    }
+    // {eventCode}/{venueCode}/{sessionCode}/{date}
+    if (at < 0 || parts.length < at + 3) return "";
+    var code = parts[at + 2];
+    if (!/^[A-Za-z]{2,6}\d*$/.test(code)) return "";
+    return code.toUpperCase();
+  }
+
+  /**
+   * The cache key, or null when this room cannot be named with confidence.
+   *
+   * A refused key is not an error the user should ever see: it means the page
+   * has not finished painting its header, and the right response is to parse
+   * fresh rather than to file the room under a shared bucket.
+   */
+  function keyFor(entry) {
+    var e = entry && typeof entry === "object" ? entry : { theatreName: entry, screenName: arguments[1] };
+    var site = String(e.site || "").toLowerCase();
+    var name = venueName(e.theatreName);
+    if (!name) return null;
+    var screen = normalize(e.screenName);
+    if (!screen) return null;
+
+    if (site === "bookmyshow") {
+      var code = venueCodeOf(e.sourceUrl || e.url || "");
+      if (!code) return null;
+      return "bms:" + code + ":" + name + ":" + screen;
+    }
+    if (site === "district") return "district:" + name + ":" + screen;
+    if (!site) {
+      // No site means an older caller: keep the legacy shape so a caller that
+      // has not been updated writes nothing at all rather than colliding.
+      return null;
+    }
+    return site + ":" + name + ":" + screen;
   }
 
   /* ------------------------------------------------------------------ */
@@ -193,13 +289,20 @@
    * Returns the stored record, so the caller can badge the UI immediately.
    */
   function save(entry, cb) {
-    var key = keyFor(entry.theatreName, entry.screenName);
+    var key = keyFor(entry);
+    if (!key) {
+      // Nothing is saved under a name we could not build: a shared bucket is
+      // how one theatre's room reaches another.
+      if (cb) cb({ ok: false, key: null, reason: "no reliable venue key" });
+      return;
+    }
     readAll(function (all) {
       var rec = {
         version: CACHE_VERSION,
         theatreKey: key,
         theatreName: entry.theatreName || "",
         screenName: entry.screenName || "",
+        venueCode: entry.venueCode || venueCodeOf(entry.sourceUrl || entry.url || ""),
         // Which site the room came from, so saved screens can be grouped and
         // the same theatre name on two sites cannot be confused for one room.
         site: entry.site || "",
@@ -234,8 +337,11 @@
    * venue re-seated the room the fingerprint changes, and returning stale
    * geometry would put chairs where the room has none, so it reports a miss.
    */
-  function load(theatreName, screenName, liveFingerprint, cb) {
-    var key = keyFor(theatreName, screenName);
+  function load(entry, liveFingerprint, cb) {
+    var key = keyFor(entry);
+    if (!key) {
+      return cb({ hit: false, key: null, reason: "no reliable venue key" });
+    }
     readAll(function (all) {
       var rec = all[key];
       if (!rec || !rec.structure) return cb({ hit: false, key: key });
@@ -248,6 +354,35 @@
       }
       cb({ hit: true, key: key, record: rec, structure: rec.structure });
     });
+  }
+
+  /**
+   * Does a cached structure describe the room the live frame just measured?
+   *
+   * `live` is a parse result (payload + summary). Rows and seats are the two
+   * numbers a room cannot disagree with itself about, so a mismatch means the
+   * entry is stale and the caller must parse fresh and overwrite it.
+   */
+  function matchesLive(structure, live) {
+    if (!structure || !live) return false;
+    var summary = live.summary || {};
+    var liveRows = summary.rows || (live.payload && live.payload.rows ? live.payload.rows.length : 0);
+    var liveSeats = summary.seats || 0;
+    if (!liveRows || !liveSeats) return false;
+    if (structure.rowCount && structure.rowCount !== liveRows) return false;
+    if (structure.seatCount && structure.seatCount !== liveSeats) return false;
+    var cachedLabels = (structure.rows || []).map(function (r) {
+      return String(r.rowLabel);
+    });
+    var liveLabels = ((live.payload && live.payload.rows) || []).map(function (r) {
+      return String(r.rowLabel);
+    });
+    if (cachedLabels.length && liveLabels.length) {
+      var a = cachedLabels.slice().sort().join(",");
+      var b = liveLabels.slice().sort().join(",");
+      if (a !== b) return false;
+    }
+    return true;
   }
 
   /* ------------------------------------------------------------------ */
@@ -363,7 +498,10 @@
     CACHE_VERSION: CACHE_VERSION,
     _migrate: migrate,
     normalize: normalize,
+    venueName: venueName,
+    venueCodeOf: venueCodeOf,
     keyFor: keyFor,
+    matchesLive: matchesLive,
     structureFrom: structureFrom,
     save: save,
     load: load,

@@ -166,8 +166,44 @@
     return t.replace(/\s*[-–|:]\s*$/, "").trim();
   }
 
+  /**
+   * BookMyShow's venue code from a seat-layout URL.
+   *
+   *   /movies/{city}/seat-layout/{eventCode}/{venueCode}/{sessionCode}/{date}
+   *
+   * `venueCode` is four letters and uniquely names the venue, which is what the
+   * layout cache keys on. A path that does not match yields "" and the caller
+   * must then refuse to cache rather than guess.
+   */
+  function venueCodeFrom(rawUrl) {
+    var path = "";
+    try {
+      if (typeof rawUrl === "string") {
+        path = rawUrl;
+        var m = path.match(/^[a-z]+:\/\/[^/]+(\/[^?#]*)/i);
+        if (m) path = m[1];
+      } else if (rawUrl && rawUrl.pathname) {
+        path = rawUrl.pathname;
+      }
+    } catch (e) {
+      return "";
+    }
+    var parts = String(path).split("?")[0].split("#")[0].split("/").filter(Boolean);
+    var at = -1;
+    for (var i = 0; i < parts.length; i++) {
+      if (/^seat-?layout$/i.test(parts[i])) {
+        at = i;
+        break;
+      }
+    }
+    if (at < 0 || parts.length < at + 3) return "";
+    var code = parts[at + 2];
+    return /^[A-Za-z]{2,6}\d*$/.test(code) ? code.toUpperCase() : "";
+  }
+
   var api = {
     textOf: textOf,
+    venueCodeFrom: venueCodeFrom,
     stripChrome: stripChrome,
     stripTime: stripTime,
     timeIn: timeIn,
