@@ -18,36 +18,45 @@ interface TheatreMeta {
   amenities: string[];
 }
 
-const AVAIL_STYLE: Record<Availability, { label: string; cls: string }> = {
+/**
+ * Availability as a typographic weight change, not a colour code.
+ *
+ * Three muted status words in three muted borders: matte green, ochre, brick.
+ * No saturated "traffic light" pairs, and no legend that has to teach colour.
+ */
+const AVAIL_STYLE: Record<
+  Availability,
+  { label: string; cls: string; dot: string }
+> = {
   available: {
     label: "Available",
-    cls: "border-emerald-500/40 text-emerald-300",
+    cls: "border-ink-600 text-slate-300",
+    dot: "bg-ok",
   },
   filling: {
     label: "Filling fast",
-    cls: "border-amber-500/45 text-amber-300",
+    cls: "border-ink-600 text-slate-300",
+    dot: "bg-warn",
   },
   almostFull: {
     label: "Almost full",
-    cls: "border-rose-500/45 text-rose-300",
+    cls: "border-ink-600 text-slate-300",
+    dot: "bg-alert",
   },
 };
-
-function timeBand(time24: string) {
-  return time24 < "12:00" ? "morning" : time24 < "17:00" ? "afternoon" : "evening";
-}
 
 function ShowPill({ show }: { show: Showtime }) {
   const a = AVAIL_STYLE[show.availability];
   return (
     <Link
       href={`/book/${show.id}`}
-      className={`group flex flex-col items-center rounded-md border bg-white/[0.03] px-3 py-1.5 transition hover:bg-white/[0.1] ${a.cls}`}
+      className={`flex min-h-[44px] min-w-[74px] flex-col items-center justify-center border bg-ink-800 px-2.5 py-1 transition-colors duration-100 hover:border-ink-500 hover:bg-ink-700 ${a.cls}`}
     >
-      <span className="text-[13px] font-bold leading-tight text-white">
+      <span className="font-mono text-[12px] font-medium leading-tight text-paper-50 tabular-nums">
         {show.time}
       </span>
-      <span className="text-[9px] font-semibold uppercase tracking-wide opacity-90">
+      <span className="mt-0.5 flex items-center gap-1 font-mono text-[8px] uppercase tracking-[0.08em]">
+        <span className={`h-1 w-1 ${a.dot}`} aria-hidden />
         {a.label}
       </span>
     </Link>
@@ -84,48 +93,56 @@ export default function ShowtimeList({
       [key]: f[key] === value ? DEFAULT_FILTERS[key] : value,
     }));
 
+  const dirty = JSON.stringify(filters) !== JSON.stringify(DEFAULT_FILTERS);
+
   const pill = (active: boolean) =>
-    `rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+    `inline-flex h-8 items-center rounded-sm border px-2.5 text-[11px] font-medium transition-colors duration-100 ${
       active
-        ? "border-white/80 bg-white text-black"
-        : "border-white/20 text-white/65 hover:border-white/40 hover:text-white"
+        ? "border-crimson-600 bg-crimson-700/40 text-paper-50"
+        : "border-ink-600 text-slate-400 hover:border-ink-500 hover:text-paper-50"
     }`;
 
   return (
-    <div className="mt-5">
+    <div className="mt-4">
       {/* ---------------- Date strip ---------------- */}
-      <div className="scrollbar-thin -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
+      <div className="scroll-strip scrollbar-thin -mx-3 flex gap-1.5 px-3 pb-2 sm:mx-0 sm:px-0">
         {dates.map((d) => {
           const active = d.key === dateKey;
           return (
             <button
               key={d.key}
               onClick={() => setDateKey(d.key)}
-              className={`flex min-w-[66px] shrink-0 flex-col items-center rounded-lg border px-3 py-2 transition ${
+              aria-pressed={active}
+              className={`flex min-h-[56px] w-16 shrink-0 flex-col items-center justify-center rounded-sm border transition-colors duration-100 ${
                 active
-                  ? "border-transparent bg-[var(--brand)] text-white"
-                  : "border-white/12 bg-white/[0.03] text-white/70 hover:border-white/30"
+                  ? "border-crimson-600 bg-crimson-700 text-paper-50"
+                  : "border-ink-600 bg-ink-800 text-slate-300 hover:border-ink-500"
               }`}
             >
-              <span className="text-[10px] font-semibold uppercase tracking-wide">
+              <span className="font-mono text-[9px] uppercase tracking-[0.08em] opacity-80">
                 {d.relative === d.weekday ? d.weekday : d.relative}
               </span>
-              <span className="text-lg font-black leading-tight">{d.day}</span>
-              <span className="text-[9px] uppercase opacity-70">{d.month}</span>
+              <span className="font-mono text-[16px] font-medium leading-tight tabular-nums">
+                {d.day}
+              </span>
+              <span className="font-mono text-[8px] uppercase tracking-[0.1em] opacity-70">
+                {d.month}
+              </span>
             </button>
           );
         })}
       </div>
 
       {/* ---------------- Filters ---------------- */}
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <span className="mr-1 text-[11px] font-semibold uppercase tracking-wider text-white/35">
-          Filters
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        <span className="mr-0.5 font-mono text-[9px] uppercase tracking-[0.14em] text-slate-500">
+          Filter
         </span>
         {(["English", "Telugu"] as const).map((l) => (
           <button
             key={l}
             onClick={() => toggle("language", filters.language === l ? "All" : l)}
+            aria-pressed={filters.language === l}
             className={pill(filters.language === l)}
           >
             {l}
@@ -135,6 +152,7 @@ export default function ShowtimeList({
           <button
             key={f}
             onClick={() => toggle("format", filters.format === f ? "All" : f)}
+            aria-pressed={filters.format === f}
             className={pill(filters.format === f)}
           >
             {f}
@@ -144,35 +162,35 @@ export default function ShowtimeList({
           <button
             key={t}
             onClick={() => toggle("time", filters.time === t ? "All" : t)}
+            aria-pressed={filters.time === t}
             className={pill(filters.time === t)}
           >
             {t}
           </button>
         ))}
-        {JSON.stringify(filters) !== JSON.stringify(DEFAULT_FILTERS) && (
+        {dirty && (
           <button
             onClick={() => setFilters(DEFAULT_FILTERS)}
-            className="text-[11px] font-semibold text-[var(--brand)] hover:underline"
+            className="ml-0.5 text-[11px] font-medium text-crimson-300 hover:text-crimson-200"
           >
-            Clear
+            Reset
           </button>
         )}
       </div>
 
       {/* ---------------- Theatre cards ---------------- */}
       {grouped.length === 0 ? (
-        <div className="mt-8 rounded-xl border border-dashed border-white/15 py-16 text-center">
-          <p className="text-sm font-semibold text-white/70">
+        <div className="mt-6 rounded-md border border-dashed border-ink-600 py-12 text-center">
+          <p className="text-[13px] font-medium text-slate-300">
             No shows match these filters
           </p>
-          <p className="mt-1 text-xs text-white/40">
-            Try another date or clear the filters.
+          <p className="mt-1 text-[11px] text-slate-500">
+            Try another date, or reset the filters.
           </p>
         </div>
       ) : (
-        <div className="mt-5 space-y-3">
+        <div className="mt-4 space-y-2.5">
           {grouped.map(({ theatre, shows }) => {
-            // Group this theatre's shows by screen, then by language.
             const byScreen = new Map<string, Showtime[]>();
             for (const s of shows) {
               const key = `${s.screenId}`;
@@ -182,52 +200,49 @@ export default function ShowtimeList({
             return (
               <div
                 key={theatre.id}
-                className="rounded-xl border border-white/10 bg-white/[0.02] p-4"
+                className="rounded-lg border border-ink-700 bg-ink-800 p-3 sm:p-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h3 className="text-sm font-bold">{theatre.name}</h3>
-                    <p className="mt-0.5 text-[11px] text-white/45">
-                      {theatre.area} · {theatre.distanceKm} km away
+                    <h3 className="text-[13px] font-semibold text-paper-50">
+                      {theatre.name}
+                    </h3>
+                    <p className="mt-0.5 font-mono text-[10px] uppercase tracking-[0.06em] text-slate-500">
+                      {theatre.area} · {theatre.distanceKm} km
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-1">
+                  <ul className="flex flex-wrap gap-1">
                     {theatre.amenities.slice(0, 3).map((a) => (
-                      <span
+                      <li
                         key={a}
-                        className="rounded border border-white/12 px-1.5 py-0.5 text-[10px] text-white/45"
+                        className="border border-ink-600 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wide text-slate-400"
                       >
                         {a}
-                      </span>
+                      </li>
                     ))}
-                  </div>
+                  </ul>
                 </div>
 
                 <div className="mt-3 space-y-3">
                   {Array.from(byScreen.entries()).map(([screenId, screenShows]) => {
                     const head = screenShows[0];
-                    const languages = Array.from(
-                      new Set(screenShows.map((s) => s.language))
-                    );
                     return (
                       <div key={screenId}>
-                        <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
-                          <span className="rounded bg-white/10 px-1.5 py-0.5 font-bold uppercase tracking-wide text-white/75">
+                        <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="border border-ink-600 px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase tracking-[0.1em] text-slate-300">
                             {head.format}
                           </span>
-                          <span className="text-white/40">{head.screenName}</span>
-                          <span className="text-white/25">·</span>
-                          <span className="text-white/40">
+                          <span className="text-[10px] text-slate-400">
+                            {head.screenName}
+                          </span>
+                          <span className="font-mono text-[10px] text-slate-500">
                             from ₹{head.priceFrom}
                           </span>
                         </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="flex flex-wrap gap-1.5">
                           {screenShows.map((s) => (
                             <ShowPill key={s.id} show={s} />
                           ))}
-                          <span className="ml-1 text-[10px] text-white/30">
-                            {languages.join(" / ")}
-                          </span>
                         </div>
                       </div>
                     );
@@ -239,8 +254,16 @@ export default function ShowtimeList({
         </div>
       )}
 
-      <p className="mt-6 text-center text-[11px] text-white/25">
-        Green = available · Amber = filling fast · Red = almost full
+      <p className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 font-mono text-[9px] uppercase tracking-[0.1em] text-slate-500">
+        <span className="inline-flex items-center gap-1">
+          <span className="h-1.5 w-1.5 bg-ok" aria-hidden /> Available
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="h-1.5 w-1.5 bg-warn" aria-hidden /> Filling fast
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="h-1.5 w-1.5 bg-alert" aria-hidden /> Almost full
+        </span>
       </p>
     </div>
   );

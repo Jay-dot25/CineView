@@ -1,19 +1,28 @@
-# CineView 3D — Chrome Extension (Manifest V3)
+# CineView 3D: Chrome extension (Manifest V3)
 
-Adds a **View in 3D** button to live seat-layout pages (District, and anything
-with a scrapeable seat map) and opens *that exact auditorium* in a real-time 3D
-viewer.
+Adds one compact **View in 3D** button to a live seat-layout page (District, and
+anything else with a scrapeable seat grid) and opens *that exact auditorium* in
+a real-time 3D viewer.
 
 ```
-┌──────────────────────────────┐        ┌───────────────────────────┐
-│ district.in seat layout      │        │ /embed  (Next.js route)   │
-│                              │        │                           │
-│  [seat][seat][seat] ...      │ scrape │   AuditoriumGrid          │
-│         View in 3D  ─────────┼───────▶│   buildGridLayout()       │
-│                              │  post  │   R3F 3D hall             │
-│  real seat buttons ◀─────────┼────────│   selection mirror         │
-└──────────────────────────────┘        └───────────────────────────┘
+district.in seat layout                  /embed (Next.js route)
+
+  [seat][seat][seat] ...                  AuditoriumGrid
+        View in 3D    ---- scrape ---->    buildGridLayout()
+                      ---- post ------->    R3F 3D hall
+  real seat buttons  <--- selection --     selection mirror
 ```
+
+## Behaviour guarantees
+
+| Guarantee | Where it is enforced |
+| --- | --- |
+| Nothing opens without a click | `content.js` has no auto-open path at all; `openOverlay` is reached only from the button and the popup |
+| Nothing is injected off the seat route | `SEAT_ROUTE` gate in `sync()`; `unmountButton()` on every route change |
+| Route changes are noticed | `pushState` / `replaceState` wrappers, `popstate`, `hashchange`, plus a 700 ms path poll |
+| No phantom seat counts | container scoping from the screen caption, leaf-only candidates, 16 to 48px tile window, 8px centre dedupe |
+| No guessed seat status | `statusFor()` requires a disabled mark, a booked class/aria token, or a fill that differs from both reference fills |
+| A saved layout cannot go stale | cache entries carry a structural fingerprint; a mismatch is a miss |
 
 ## Install (unpacked)
 
@@ -23,52 +32,102 @@ viewer.
    npm run dev          # http://localhost:3000
    ```
 
-2. Open `chrome://extensions`, enable **Developer mode**.
-3. **Load unpacked** → select this `extension/` directory.
-4. Visit a seat-layout page. A red **View in 3D** button appears bottom-right;
-   the toolbar popup can also open it.
+2. Open `chrome://extensions` and enable **Developer mode**.
+3. **Load unpacked**, then select this `extension/` directory.
+4. Visit a seat-layout page. A single button appears bottom-right; the toolbar
+   popup can also open the viewer.
 
 Set the viewer origin in the popup (defaults to `http://localhost:3000/embed`).
-For a deployed viewer, use e.g. `https://cineview.vercel.app/embed` and add that
-origin to `host_permissions` + `web_accessible_resources` in `manifest.json`.
+For a deployed viewer use e.g. `https://cineview.vercel.app/embed`, then add
+that origin to `host_permissions` and `web_accessible_resources` in
+`manifest.json`.
 
 ## How a live map reaches the 3D engine
 
-`seatParser.js` reads the page in three layers, each falling back to the next:
+`seatParser.js` runs five stages, each of which exists to stop a specific bug:
 
-| Layer | Signal | Why |
-| ----- | ------ | --- |
-| 1 | Seat **ids / aria labels** (`"H-12"`, `"Row H Seat 12"`) | Most reliable: gives the real printed row label and number |
-| 2 | **`colIndex` from on-screen X** | Reconstructs aisles and asymmetric cut-outs as *missing* grid columns |
-| 3 | **Row containers** (or `getBoundingClientRect` bucketing) | Works even when the markup is one flat list |
+| Stage | Rule | Bug it prevents |
+| --- | --- | --- |
+| Scope | Start at the "SCREEN THIS WAY" caption and keep the tightest ancestor that still grows | The navbar, date pills, filters and footer all contain the word "seat": that is the `1121 seats` bug |
+| Leaves | One candidate per seat region; ancestors of an accepted candidate are dropped | A `button > span > svg` seat counted three times |
+| Tiles | Rendered width and height in 16 to 48px, aspect 0.75 to 1.35, then within 25% of the modal tile | Filter pills (wide), logos (huge) and decorative dots (tiny) |
+| Status | Disabled / `aria-disabled` / cross glyph / booked token, then an active fill that differs from **both** the available and booked fills | Grey text read as "booked", and every active tile read as "selected" |
+| Geometry | Seat positions measured in the scroll container's content box, columns snapped to the smallest observed pitch | Rows that scroll out of view landing on the wrong `rowIndex`, aisles collapsing |
 
 Tier names and prices come from `data-price` / `data-tier` attributes, a legend
 row printed above each block (`3D GOLD ₹330`), or the nearest preceding sibling
-that names a class — in that order.
+that names a class, in that order.
 
 Every seat element is stamped with `data-cineview-seat="cv-…"` so a click in 3D
 can find and click the **real** DOM node afterwards.
+
+Each parse returns a summary the caller uses for the header readout:
+
+```js
+{ rows: 11, seats: 196, columns: 23, selected: 0 }
+```
+
+## Saved layouts
+
+`layoutCache.js` keeps room structure in `chrome.storage.local`, never seat
+status. That is what makes a repeat visit instant and, more importantly, immune
+to a page that virtualises rows while you scroll.
+
+```
+key      normalize(theatreName) + "::" + normalize(screenName)
+value    savedScreens[key] = {
+           theatreKey, theatreName, screenName, savedAt,
+           structure: { screenPosition, tiers, columns, rowCount, seatCount,
+                        fingerprint, rows: [{ rowLabel, rowIndex,
+                        hasCrossAisleBefore, tierName, price,
+                        seats: [{ id, label, colIndex }] }] }
+         }
+```
+
+- **Hit**: the viewer receives the cached geometry with the live status map
+  merged in, and the header shows a `Saved layout` badge. Seats the live parse
+  did not see keep their previous status; they are never offered as available.
+- **Miss**: the fresh structure is written and the viewer gets live geometry.
+- **Re-scan**: the header button posts `CINEVIEW_RESCAN`; the content script
+  re-parses, overwrites the cache and replies with `rescan: true` so the viewer
+  keeps the user's selection.
+- **Fingerprint guard**: if the room was re-seated, the geometry fingerprint no
+  longer matches and the entry is treated as a miss. Stale chairs never render.
+- The popup lists every saved screen with row and seat counts, and offers
+  per-entry delete and Clear saved screens.
 
 ## Message contract
 
 The viewer (`src/embed/bridge.ts`) and the content script share one contract:
 
 ```ts
-// host page  →  /embed
-{ type: "CINEVIEW_LOAD_LAYOUT", payload: { …see below } }
+// host page  ->  /embed
+{ type: "CINEVIEW_LOAD_LAYOUT", payload: { … }, rescan?: boolean, layoutSource?: "live" | "cached" }
 
-// /embed  →  host page
-{ type: "CINEVIEW_SEATS_CHANGED",
-  payload: { selected: [{seatId, domKey}], deselected: [{seatId, domKey}] } }
+// /embed  ->  host page          one message per seat toggle
+{ type: "CINEVIEW_TOGGLE_SEAT_APPLY", seatId, domKey, selected }
 
-// /embed  →  host page  (handshake; repeated on request)
+// host page  ->  /embed          the page's own 2D map was clicked
+{ type: "CINEVIEW_TOGGLE_SEAT", seatId }
+
+// /embed  ->  host page          ask for a fresh parse
+{ type: "CINEVIEW_RESCAN" }
+
+// /embed  ->  host page          handshake, repeated on request
 { type: "CINEVIEW_EMBED_READY" }
+
+// host page  ->  /embed          "are you there?"
+{ type: "CINEVIEW_PING" }
 ```
+
+Selection is sent per seat rather than as a diff, so the content script can skip
+a redundant click when the page already agrees with the intent. That makes an
+echoed or repeated message harmless.
 
 Because the content script may attach *after* the iframe loads, `/embed`
 announces readiness three times (0 ms / 400 ms / 1200 ms) and also answers a
-`CINEVIEW_PING`. The content script stores the layout until the handshake
-completes, so the map is never dropped.
+`CINEVIEW_PING`. The content script stores the parse until the handshake
+completes, so a map is never dropped.
 
 ### Payload
 
@@ -103,9 +162,9 @@ Two details the converter handles so the 3D hall matches the page:
 - **`colIndex` gaps are preserved.** `gridCols` is the maximum column seen, not
   `seats.length`, so a 3-seat wing + a 2-column aisle + a 14-seat block stays
   exactly that in 3D.
-- **`rowIndex` is physical, front→back**, while `AuditoriumGrid` is authored
-  back→front the way a booking page prints. The converter reverses on the way in
-  and declares `rowOrder: "backToFront"`.
+- **`rowIndex` is physical, front to back**, while `AuditoriumGrid` is authored
+  back to front the way a booking page prints. The converter reverses on the way
+  in and declares `rowOrder: "backToFront"`.
 
 `hasCrossAisleBefore` means the walkway is **in front of** that row (closer to
 the screen), so it is emitted between it and the row below it.
@@ -113,8 +172,8 @@ the screen), so it is emitted between it and the row below it.
 ## Testing without a real District account
 
 No headless browser is available in this environment, so the repo ships a static
-page that mimics a District seat layout — legend rows, spacer gaps, asymmetric
-wings, a booked pattern and a "screen this way" marker:
+page that mimics a District seat layout (legend rows, spacer gaps, asymmetric
+wings, a booked pattern and a "screen this way" marker):
 
 ```
 public/test/district-seatmap.html     # served at http://localhost:3000/test/district-seatmap.html
@@ -123,26 +182,28 @@ test/fixtures/district-seatmap.html   # the source copy
 
 Start the app, load the extension, open
 `http://localhost:3000/test/district-seatmap.html` and press **View in 3D**.
-(It must be served over **http** — content scripts do not run on `file://`.)
+It must be served over **http**: content scripts do not run on `file://`.
 
-Clicking a seat on that page toggles it red; clicking a seat in the 3D hall
-clicks the matching button back on the page, which is the round-trip the
-`domKey` mapping exists for.
+Clicking a seat on that page toggles it; clicking a seat in the 3D hall clicks
+the matching button back on the page, which is the round trip the `domKey`
+mapping exists for.
 
 ## Files
 
 | File | Role |
 | ---- | ---- |
-| `manifest.json` | MV3 declaration: permissions, content script, popup, icons |
-| `seatParser.js` | Scrapes rows/seats/tiers → the payload above |
-| `content.js` | Injects the CTA, hosts the overlay iframe, mirrors selection |
-| `content.css` | Scoped, high-specificity styling for the CTA + overlay |
-| `background.js` | Stateless service worker; routes popup → content script |
-| `popup.html/js` | Viewer URL + auto-open setting, manual launch |
-| `icons/` | Generated 16/48/128 px badge icons |
+| `manifest.json` | MV3 declaration: permissions, content scripts, popup, icons |
+| `seatParser.js` | Scopes, filters and measures the grid into the payload above |
+| `layoutCache.js` | `chrome.storage.local` structure cache, hit/miss/merge |
+| `content.js` | Route watcher, the one button, the overlay, the selection mirror |
+| `content.css` | Scoped, high-specificity styling for the button and overlay |
+| `background.js` | Stateless service worker; routes popup requests to the tab |
+| `popup.html/js` | Viewer URL, saved-screen list, manual launch |
+| `icons/` | Generated 16/48/128 px mark |
 
 ## Privacy
 
-The extension reads only the page it is running on, sends the seat map to the
-viewer URL you configure, and stores two settings in `chrome.storage.sync`.
-No analytics, no third-party requests, no credentials.
+The extension reads only the page it runs on. It stores the viewer URL in
+`chrome.storage.sync` and layout structures in `chrome.storage.local`, both on
+your device. No analytics, no third-party requests, no credentials, and no page
+content is ever transmitted off the machine. See `/privacy` for the full notice.

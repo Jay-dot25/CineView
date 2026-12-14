@@ -109,7 +109,7 @@ export default function CameraRig() {
   const frame = useRef<Framing | null>(layout ? frameFor(layout) : null);
 
   /**
-   * Reframe only when the *hall* changes — a different showtime or screen —
+   * Reframe only when the *hall* changes, a different showtime or screen , 
    * never when the seat inventory refreshes. Keyed on those primitives, not on
    * the `layout` object, because a poll replaces that object's identity while
    * the room itself is unchanged.
@@ -161,7 +161,7 @@ export default function CameraRig() {
     fp.current.pitch = 0;
   }, [mode]);
 
-  // Pointer drag → orbit (aerial/side) or look-around (first person).
+  // Pointer drag to orbit (aerial/side) or look-around (first person).
   useEffect(() => {
     const el = gl.domElement;
     let dragging = false;

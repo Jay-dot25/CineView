@@ -13,18 +13,18 @@ export type { GridLayout, GridRowSlot };
 
 /**
  * ---------------------------------------------------------------------------
- * CineView 3D — explicit 2D grid → 3D geometry engine
+ * CineView 3D: explicit 2D grid to 3D geometry engine
  * ---------------------------------------------------------------------------
  * The auditorium is authored as a literal seat matrix (`AuditoriumGrid`). This
  * module is the *only* place that turns that matrix into world coordinates, so
  * the 2D map and the 3D hall can never disagree:
  *
- *   2D map  ──┐
- *             ├── buildGridLayout(grid) ── identical (col,row) → (x,z), risers,
- *   3D hall ──┘                              aisles, tiers, seat numbering
+ *   2D map
+ *          +-- buildGridLayout(grid): identical (col,row) to (x,z), risers,
+ *   3D hall                                     aisles, tiers, seat numbering
  *
  * Rules, all derived from the matrix rather than assumed:
- *   • a `null` cell is void — no chair, no floor marker, just walkway;
+ *   • a `null` cell is void, no chair, no floor marker, just walkway;
  *   • a `{ kind: "aisle" }` row is a full-width cross-aisle with its own
  *     tread (so it also pushes every row behind it further back);
  *   • the house is centred on the *occupied* columns, so an asymmetric left
@@ -83,7 +83,7 @@ export function occupancyFor(
   const dx = Math.abs(col - centreCol) / Math.max(4, centreCol);
   const centrality = Math.max(0, 1 - dx * 0.8);
   // Probability is calibrated so the *mean* over the house reproduces the
-  // requested occupancy — the pills in the listing then tell the truth.
+  // requested occupancy, the pills in the listing then tell the truth.
   const p = Math.min(0.97, occupancy * (0.56 + 0.66 * centrality));
   void totalRows;
   return rng() < p ? "booked" : "available";
@@ -126,7 +126,7 @@ export function buildGridLayout(
   // --- 2. physical order ---------------------------------------------
   // Grids are authored the way a booking page prints them: index 0 is the
   // BACK row. The rake therefore has to be built the other way round, from the
-  // screen backwards — otherwise Row Z (the gold back row) would end up in
+  // screen backwards, otherwise Row Z (the gold back row) would end up in
   // front of Row AA.
   const seatRowEntries = grid.rows
     .map((entry, index) => ({ entry, index }))
@@ -157,7 +157,7 @@ export function buildGridLayout(
     return 0;
   };
 
-  // Walk the house front → back so the rake and Z advance monotonically.
+  // Walk the house front to back so the rake and Z advance monotonically.
   // Seat rows sort by physical index; an aisle is emitted immediately *before*
   // the seat row that follows it in the grid, which keeps the printed order for
   // grids authored back-to-front (an aisle between F and E lands between them).

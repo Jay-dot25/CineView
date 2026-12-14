@@ -14,9 +14,9 @@ import type {
 
 /**
  * ---------------------------------------------------------------------------
- * CineView 3D — Vijayawada catalogue
+ * CineView 3D: Vijayawada catalogue
  * ---------------------------------------------------------------------------
- * Movies, theatres and — most importantly — literal seat matrices for each
+ * Movies, theatres and (most importantly) literal seat matrices for each
  * screen. The grids below are the single source of truth: the 2D booking map
  * and the 3D auditorium are both produced from them, so an asymmetric wing, a
  * cross-aisle or a booked seat looks identical in both views.
@@ -86,7 +86,7 @@ export const MOVIES: Movie[] = [
     formats: ["2D", "4DX"],
     rating: 8.7,
     synopsis:
-      "The red sandalwood empire burns. Pushpa Raj returns to settle every debt in the Seshachalam hills — with interest.",
+      "The red sandalwood empire burns. Pushpa Raj returns to settle every debt in the Seshachalam hills. Interest is not negotiable.",
     releaseLabel: "In cinemas now",
     poster: {
       from: "#4a2312",
@@ -99,7 +99,7 @@ export const MOVIES: Movie[] = [
   },
   {
     id: "salaar-2",
-    title: "Salaar: Part 2 — Shouryanga Parvam",
+    title: "Salaar: Part 2 – Shouryanga Parvam",
     certification: "UA16+",
     genres: ["Action", "Thriller"],
     durationMins: 165,
@@ -177,21 +177,21 @@ function aisle(label?: string): GridAisleRow {
 }
 
 /* ------------------------------------------------------------------ */
-/* 1 · Capital Cinemas Trendset Mall — SC 3 CHRISTIE 4K (3D)           */
+/* 1 · Capital Cinemas Trendset Mall, SC 3 CHRISTIE 4K (3D)           */
 /* ------------------------------------------------------------------ */
 
 /**
  * The exact asymmetric house from the printed map. 22 columns (1-based):
  *
  *   cols 1–3    void in the lower house (G and forward)
- *   cols 4–6    left wing — 3 seats
+ *   cols 4–6    left wing, 3 seats
  *   cols 7–8    centre aisle (2 columns)
- *   cols 9–22   right block — 14 seats
+ *   cols 9–22   right block, 14 seats
  *
  * Rows J, I and H additionally carry cols 1–3, giving a 6-seat left wing, so
  * the back of the house is 3 columns wider on the left than the front. That
  * asymmetry is the whole point: the 2D map shows it, and the 3D hall rebuilds
- * it as real floor — no phantom chairs, no mirrored wing.
+ * it as real floor. No phantom chairs and no mirrored wing.
  */
 function capitalSc3Grid(): AuditoriumGrid {
   const COLS = 22;
@@ -213,7 +213,7 @@ function capitalSc3Grid(): AuditoriumGrid {
     return row(label, cells);
   };
 
-  /** Row Z: the 3D GOLD strip — cols 9–22 (idx 8–21). */
+  /** Row Z: the 3D GOLD strip, cols 9–22 (idx 8–21). */
   const goldRow = (label: string): GridSeatRow => {
     const cells = blank();
     seatRun("gold", 14, 1, 8, cells); // printed 1–14
@@ -273,7 +273,7 @@ function capitalSc3Grid(): AuditoriumGrid {
 }
 
 /**
- * SC 5 RGB LASER 4K — the larger premium hall (MS Infinity Vision 3D).
+ * SC 5 RGB LASER 4K, the larger premium hall (MS Infinity Vision 3D).
  * 26 columns: cols 1–7 wing, cols 8–9 aisle, cols 10–24 main block.
  */
 function capitalSc5Grid(): AuditoriumGrid {
@@ -640,7 +640,7 @@ function buildShowtimes(): Showtime[] {
 
   for (const movie of MOVIES) {
     for (const theatre of THEATRES) {
-      // Not every hall carries every film — keep the listing believable.
+      // Not every hall carries every film, keep the listing believable.
       if (movie.id === "avengers-doomsday" && theatre.id === "cinepolis-pvp") {
         continue;
       }

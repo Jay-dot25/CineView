@@ -4,8 +4,8 @@ import { useMemo } from "react";
 import { useBookingStore, selectionSummary } from "@/store/useBookingStore";
 import { CURRENCY } from "@/data/vijayawadaData";
 
-/** Decorative, deterministic SVG "QR" built from the ticket id. */
-function QrSvg({ value, size = 140 }: { value: string; size?: number }) {
+/** Deterministic SVG pattern generated from the ticket id. */
+function QrSvg({ value, size = 132 }: { value: string; size?: number }) {
   const N = 25;
   const cells = useMemo(() => {
     let h = 2166136261;
@@ -38,8 +38,15 @@ function QrSvg({ value, size = 140 }: { value: string; size?: number }) {
 
   const cell = size / N;
   return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges">
-      <rect width={size} height={size} fill="#ffffff" />
+    <svg
+      width={size}
+      height={size}
+      viewBox={`0 0 ${size} ${size}`}
+      shapeRendering="crispEdges"
+      role="img"
+      aria-label="Ticket reference pattern"
+    >
+      <rect width={size} height={size} fill="#F5F3EE" />
       {cells.flatMap((row, y) =>
         row.map((on, x) =>
           on ? (
@@ -49,7 +56,7 @@ function QrSvg({ value, size = 140 }: { value: string; size?: number }) {
               y={y * cell}
               width={cell}
               height={cell}
-              fill="#0b0f1a"
+              fill="#18191C"
             />
           ) : null
         )
@@ -60,7 +67,6 @@ function QrSvg({ value, size = 140 }: { value: string; size?: number }) {
 
 export default function BookingModal() {
   const booking = useBookingStore((s) => s.booking);
-  const openBooking = useBookingStore((s) => s.openBooking);
   const cancelBooking = useBookingStore((s) => s.cancelBooking);
   const confirmBooking = useBookingStore((s) => s.confirmBooking);
   const dismissBooking = useBookingStore((s) => s.dismissBooking);
@@ -70,20 +76,22 @@ export default function BookingModal() {
   const ticket = booking.ticket;
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-sm rounded-2xl border border-cinema-border bg-cinema-panel p-5 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/80 p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Confirm booking"
+        className="w-full max-w-sm rounded-md border border-ink-600 bg-ink-800 p-5 shadow-overlay"
+      >
         {booking.phase === "locking" && (
-          <div className="py-10 text-center text-cinema-muted">
-            <div className="mx-auto mb-3 h-6 w-6 animate-spin rounded-full border-2 border-cinema-accent border-t-transparent" />
-            Locking your seats…
+          <div className="py-10 text-center">
+            <div className="mx-auto mb-3 h-5 w-5 border border-ink-500 border-t-crimson-400" />
+            <p className="text-[12px] text-slate-400">Holding your seats</p>
           </div>
         )}
 
         {booking.phase === "modal" && ticket === null && (
-          <ModalBody
-            onConfirm={confirmBooking}
-            onCancel={cancelBooking}
-          />
+          <ModalBody onConfirm={confirmBooking} onCancel={cancelBooking} />
         )}
 
         {booking.phase === "confirmed" && ticket && (
@@ -111,54 +119,59 @@ function ModalBody({
 
   return (
     <>
-      <div className="mb-4 text-center">
-        <div className="text-lg font-bold text-white">Confirm Booking</div>
-        <div className="text-[11px] text-cinema-muted">
+      <div className="mb-4">
+        <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-slate-500">
+          Step 2 of 2
+        </p>
+        <p className="mt-1 text-[15px] font-semibold text-paper-50">
+          Confirm booking
+        </p>
+        <p className="mt-0.5 text-[11px] text-slate-400">
           {showtime
             ? `${showtime.screenName} · ${showtime.format} · ${showtime.time}`
             : "Seats will be held for 3 minutes"}
-        </div>
-        {showtime && (
-          <div className="mt-1 text-[10px] text-cinema-muted">
-            Seats will be held for 3 minutes
-          </div>
-        )}
+        </p>
       </div>
-      <div className="mb-3 flex flex-wrap justify-center gap-1.5">
+
+      <ul className="mb-3 flex flex-wrap gap-1.5">
         {summary.seats.map((s) => (
-          <span
+          <li
             key={s.id}
-            className="rounded-md bg-cinema-panel2 px-2 py-1 text-[11px] font-semibold text-slate-100"
+            className="flex items-center gap-1.5 border border-ink-600 bg-ink-900 px-2 py-1"
           >
-            {s.row}-{s.number}
-            <span className="ml-1 text-[9px] font-normal text-cinema-muted">
+            <span className="font-mono text-[11px] text-paper-100">
+              {s.row}-{s.number}
+            </span>
+            <span className="font-mono text-[9px] text-slate-500">
               {CURRENCY}
               {s.price}
             </span>
-          </span>
+          </li>
         ))}
-      </div>
-      <div className="mb-4 flex items-center justify-between rounded-lg bg-cinema-panel2 px-3 py-2">
-        <span className="text-[11px] uppercase tracking-wider text-cinema-muted">
+      </ul>
+
+      <div className="mb-4 flex items-baseline justify-between border-y border-ink-700 py-2.5">
+        <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-500">
           Total
         </span>
-        <span className="text-xl font-bold text-cinema-gold">
+        <span className="font-mono text-lg font-semibold tabular-nums text-paper-50">
           {CURRENCY}
           {summary.subtotal}
         </span>
       </div>
+
       <div className="flex gap-2">
         <button
           onClick={onCancel}
-          className="flex-1 rounded-lg border border-cinema-border px-3 py-2.5 text-sm font-semibold text-slate-300 hover:text-white"
+          className="flex-1 border border-ink-600 px-3 py-2.5 text-[12px] font-medium text-slate-300 transition-colors duration-100 hover:border-ink-500 hover:text-paper-50"
         >
           Cancel
         </button>
         <button
           onClick={onConfirm}
-          className="flex-1 rounded-lg bg-cinema-accent px-3 py-2.5 text-sm font-semibold text-cinema-bg shadow-glow transition hover:brightness-110"
+          className="flex-1 bg-crimson-600 px-3 py-2.5 text-[12px] font-semibold text-paper-50 transition-colors duration-100 hover:bg-crimson-500"
         >
-          Confirm & Pay
+          Confirm and pay
         </button>
       </div>
     </>
@@ -174,70 +187,70 @@ function TicketCard({
 }) {
   return (
     <>
-      <div className="mb-3 text-center">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.3em] text-emerald-400">
-          Booking Confirmed
-        </div>
-        <div className="mt-1 text-lg font-bold text-white">{ticket.movie}</div>
+      <div className="mb-3">
+        <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-ok">
+          Booking confirmed
+        </p>
+        <p className="mt-1 text-[15px] font-semibold text-paper-50">
+          {ticket.movie}
+        </p>
       </div>
 
-      <div className="rounded-xl border border-dashed border-cinema-border bg-cinema-panel2 p-4">
+      <div className="rounded-sm border border-ink-600 bg-ink-900 p-3.5">
         <div className="flex items-start justify-between gap-3">
-          <div className="space-y-1 text-[11px] text-cinema-muted">
-            <div>
-              <span className="block uppercase tracking-wider">Theatre</span>
-              <span className="text-slate-100">{ticket.theatre}</span>
-            </div>
-            <div>
-              <span className="block uppercase tracking-wider">Format</span>
-              <span className="text-slate-100">{ticket.format}</span>
-            </div>
-            <div>
-              <span className="block uppercase tracking-wider">Screen</span>
-              <span className="text-slate-100">{ticket.screen}</span>
-            </div>
-            <div>
-              <span className="block uppercase tracking-wider">Show</span>
-              <span className="text-slate-100">
-                {ticket.date} · {ticket.showtime}
-              </span>
-            </div>
+          <dl className="min-w-0 space-y-1.5 text-[11px]">
+            <Row label="Theatre" value={ticket.theatre} />
+            <Row label="Format" value={ticket.format} />
+            <Row label="Screen" value={ticket.screen} />
+            <Row label="Show" value={`${ticket.date} · ${ticket.showtime}`} />
             {ticket.tiers.length > 0 && (
-              <div>
-                <span className="block uppercase tracking-wider">Class</span>
-                <span className="text-slate-100">{ticket.tiers.join(" · ")}</span>
-              </div>
+              <Row label="Class" value={ticket.tiers.join(" · ")} />
             )}
             <div>
-              <span className="block uppercase tracking-wider">Seats</span>
-              <span className="font-semibold text-cinema-accent">
+              <dt className="font-mono text-[9px] uppercase tracking-[0.14em] text-slate-500">
+                Seats
+              </dt>
+              <dd className="mt-0.5 font-mono font-medium text-crimson-300">
                 {ticket.seats.join(", ")}
-              </span>
+              </dd>
             </div>
+          </dl>
+          <div className="shrink-0 border border-ink-600">
+            <QrSvg value={ticket.id} />
           </div>
-          <QrSvg value={ticket.id} />
         </div>
 
-        <div className="mt-3 flex items-center justify-between border-t border-cinema-border pt-3">
-          <span className="text-[11px] uppercase tracking-wider text-cinema-muted">
-            Total Paid
+        <div className="mt-3 flex items-baseline justify-between border-t border-ink-700 pt-2.5">
+          <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-500">
+            Total paid
           </span>
-          <span className="text-xl font-bold text-cinema-gold">
+          <span className="font-mono text-base font-semibold tabular-nums text-paper-50">
             {ticket.currency}
             {ticket.subtotal}
           </span>
         </div>
-        <div className="mt-2 text-[10px] text-cinema-muted">
-          Ticket ID: {ticket.id}
-        </div>
+        <p className="mt-1.5 font-mono text-[9px] text-slate-500">
+          Ticket id {ticket.id}
+        </p>
       </div>
 
       <button
         onClick={onDone}
-        className="mt-4 w-full rounded-lg bg-cinema-accent px-3 py-2.5 text-sm font-semibold text-cinema-bg shadow-glow transition hover:brightness-110"
+        className="mt-4 w-full bg-crimson-600 px-3 py-2.5 text-[12px] font-semibold text-paper-50 transition-colors duration-100 hover:bg-crimson-500"
       >
         Done
       </button>
     </>
+  );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="font-mono text-[9px] uppercase tracking-[0.14em] text-slate-500">
+        {label}
+      </dt>
+      <dd className="mt-0.5 truncate text-paper-100">{value}</dd>
+    </div>
   );
 }

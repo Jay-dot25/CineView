@@ -64,7 +64,7 @@ export function buildScreening(showtimeId: string): Screening | null {
  * Score + assemble a screening from any grid.
  *
  * Shared by the built-in catalogue and the extension bridge, so an externally
- * supplied seat map is scored by exactly the same geometry engine — a seat is
+ * supplied seat map is scored by exactly the same geometry engine, a seat is
  * worth the same in 3D whether it came from our own data or a live page.
  */
 export function screeningFromGrid(
@@ -142,6 +142,14 @@ interface BookingState {
 
   /* --- interaction ----------------------------------------------------- */
   selectedSeatIds: string[];
+  /**
+   * Seat ids removed since the last selection change, so the caller can mirror
+   * the *deselection* back to a host page (an extension cannot infer it from a
+   * diff once several toggles happen between renders).
+   */
+  deselectedSeatIds: string[];
+  /** Toggle history for Undo: each entry is a seat id that was toggled. */
+  toggleHistory: string[];
   focusedSeatId: string | null;
   hoveredSeatId: string | null;
   cameraMode: CameraMode;
@@ -155,9 +163,16 @@ interface BookingState {
   /* --- actions --------------------------------------------------------- */
   loadScreening: (showtimeId: string) => void;
   /** Install an externally built screening (extension / embed route). */
-  loadScreeningObject: (screening: Screening) => void;
+  loadScreeningObject: (
+    screening: Screening,
+    options?: { preserveSelection?: boolean }
+  ) => void;
   setSeatsStatus: (statuses: Record<string, SeatStatus>) => void;
   toggleSeat: (id: string) => void;
+  /** Remove one seat from the selection (chip x, host-page mirror). */
+  deselectSeat: (id: string) => void;
+  /** Revert the most recent toggle. */
+  undoLast: () => void;
   clearSelection: () => void;
   setFocusedSeat: (id: string | null) => void;
   setCameraMode: (mode: CameraMode) => void;
@@ -181,6 +196,8 @@ export const useBookingStore = create<BookingState>((set, get) => ({
   screening: null,
 
   selectedSeatIds: [],
+  deselectedSeatIds: [],
+  toggleHistory: [],
   focusedSeatId: null,
   hoveredSeatId: null,
   cameraMode: "aerial",
@@ -204,7 +221,11 @@ export const useBookingStore = create<BookingState>((set, get) => ({
     set({
       showtimeId,
       screening: next,
+      // Always start with nothing selected. A stale selection from a previous
+      // showtime is meaningless here, and an empty selection must stay empty.
       selectedSeatIds: [],
+      deselectedSeatIds: [],
+      toggleHistory: [],
       focusedSeatId: null,
       hoveredSeatId: null,
       cameraMode: "aerial",
@@ -219,28 +240,50 @@ export const useBookingStore = create<BookingState>((set, get) => ({
    * Polling fires every 2.5 s and almost always returns the statuses we already
    * hold, so this is deliberately conservative:
    *
-   *   • if nothing changed, it returns `{}` — no `set()` at all;
+   *   • if nothing changed, it returns `{}`, no `set()` at all;
    *   • if something did change, only the seats whose status actually differs
    *     get new objects, so untouched seats keep their identity.
    *
    * That matters because the 3D scene keys camera framing off `screening.layout`
    * and instanced mesh transforms off the seat objects. Rebuilding them on a
-   * poll would remount the rig into its establishing shot — the "camera jumps
+   * poll would remount the rig into its establishing shot, the "camera jumps
    * every two seconds" glitch.
    */
-  loadScreeningObject: (screening) => {
+  /**
+   * Install an externally built screening (embed / extension).
+   *
+   * Options:
+   *   preserveSelection: keep the current selection (used when re-parsing the
+   *     same screen after a Re-scan, or merging a status refresh). Defaults to
+   *     false, because opening a *new* seat map must never inherit seats the
+   *     user picked somewhere else.
+   */
+  loadScreeningObject: (screening, options) => {
     const current = get();
-    const same =
-      current.screening?.showtime.id === screening.showtime.id &&
-      current.screening?.seats.length === screening.seats.length;
+    const preserve = options?.preserveSelection === true;
+    const keep = preserve && current.screening !== null;
+
+    // Keep only ids that still exist and are still selectable.
+    const stillValid = keep
+      ? current.selectedSeatIds.filter((id) => {
+          const seat = screening.seats.find((x) => x.id === id);
+          return seat && seat.status === "available";
+        })
+      : [];
+
     set({
       showtimeId: screening.showtime.id,
       screening,
-      // Re-applying the same live layout must not throw away a selection.
-      selectedSeatIds: same ? current.selectedSeatIds : [],
-      focusedSeatId: same ? current.focusedSeatId : null,
+      selectedSeatIds: stillValid,
+      deselectedSeatIds: [],
+      toggleHistory: keep ? current.toggleHistory : [],
+      focusedSeatId: stillValid.includes(current.focusedSeatId ?? "")
+        ? current.focusedSeatId
+        : stillValid[stillValid.length - 1] ?? null,
       hoveredSeatId: null,
-      cameraMode: same ? current.cameraMode : "aerial",
+      // Zero seats selected must mean Aerial, never a stale seat camera.
+      cameraMode:
+        stillValid.length === 0 ? "aerial" : keep ? current.cameraMode : "aerial",
       recommendation: null,
       booking: { phase: "idle", ticket: null },
     });
@@ -310,6 +353,7 @@ export const useBookingStore = create<BookingState>((set, get) => ({
         },
         selectedSeatIds,
         focusedSeatId,
+        cameraMode: selectedSeatIds.length > 0 ? s.cameraMode : "aerial",
       };
     }),
 
@@ -318,9 +362,9 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       if (!s.screening) return {};
       const seat = s.screening.seats.find((x) => x.id === id);
       if (!seat || seat.status !== "available") return {};
-      const isSelected = s.selectedSeatIds.includes(id);
+      const wasSelected = s.selectedSeatIds.includes(id);
       let selectedSeatIds: string[];
-      if (isSelected) {
+      if (wasSelected) {
         selectedSeatIds = s.selectedSeatIds.filter((x) => x !== id);
       } else {
         if (s.selectedSeatIds.length >= MAX_SEATS) return {};
@@ -332,11 +376,87 @@ export const useBookingStore = create<BookingState>((set, get) => ({
             ? s.focusedSeatId
             : selectedSeatIds[selectedSeatIds.length - 1]
           : null;
-      return { selectedSeatIds, focusedSeatId, recommendation: null };
+      return {
+        selectedSeatIds,
+        // Recorded so the embed can post an explicit deselection to the host.
+        deselectedSeatIds: wasSelected
+          ? Array.from(new Set([...s.deselectedSeatIds, id]))
+          : s.deselectedSeatIds.filter((x) => x !== id),
+        toggleHistory: [...s.toggleHistory, id].slice(-40),
+        focusedSeatId,
+        // Selecting a seat is the only thing that enters Seat View.
+        cameraMode:
+          selectedSeatIds.length > 0 ? "firstPerson" : "aerial",
+        recommendation: null,
+      };
+    }),
+
+  deselectSeat: (id) =>
+    set((s) => {
+      if (!s.selectedSeatIds.includes(id)) return {};
+      const selectedSeatIds = s.selectedSeatIds.filter((x) => x !== id);
+      return {
+        selectedSeatIds,
+        deselectedSeatIds: Array.from(new Set([...s.deselectedSeatIds, id])),
+        toggleHistory: [...s.toggleHistory, id].slice(-40),
+        focusedSeatId:
+          selectedSeatIds.length > 0
+            ? selectedSeatIds[selectedSeatIds.length - 1]
+            : null,
+        cameraMode: selectedSeatIds.length > 0 ? s.cameraMode : "aerial",
+        recommendation: null,
+      };
+    }),
+
+  /**
+   * Undo the last toggle.
+   *
+   * Reverses the recorded operation rather than re-running `toggleSeat`, so it
+   * stays correct even if that seat has since been taken by someone else.
+   */
+  undoLast: () =>
+    set((s) => {
+      const history = s.toggleHistory;
+      if (history.length === 0) return {};
+      const last = history[history.length - 1];
+      const wasSelected = s.selectedSeatIds.includes(last);
+      const seat = s.screening?.seats.find((x) => x.id === last);
+
+      let selectedSeatIds = s.selectedSeatIds;
+      if (wasSelected) {
+        // It is currently selected, so undo removes it.
+        selectedSeatIds = s.selectedSeatIds.filter((x) => x !== last);
+      } else if (seat && seat.status === "available") {
+        if (s.selectedSeatIds.length >= MAX_SEATS) return {};
+        selectedSeatIds = [...s.selectedSeatIds, last];
+      }
+
+      return {
+        selectedSeatIds,
+        deselectedSeatIds: wasSelected
+          ? Array.from(new Set([...s.deselectedSeatIds, last]))
+          : s.deselectedSeatIds.filter((x) => x !== last),
+        toggleHistory: history.slice(0, -1),
+        focusedSeatId:
+          selectedSeatIds.length > 0
+            ? selectedSeatIds[selectedSeatIds.length - 1]
+            : null,
+        cameraMode: selectedSeatIds.length > 0 ? "firstPerson" : "aerial",
+        recommendation: null,
+      };
     }),
 
   clearSelection: () =>
-    set({ selectedSeatIds: [], focusedSeatId: null, recommendation: null }),
+    set((s) => ({
+      selectedSeatIds: [],
+      deselectedSeatIds: Array.from(
+        new Set([...s.deselectedSeatIds, ...s.selectedSeatIds])
+      ),
+      toggleHistory: [],
+      focusedSeatId: null,
+      cameraMode: "aerial",
+      recommendation: null,
+    })),
 
   setFocusedSeat: (id) => set({ focusedSeatId: id }),
   setCameraMode: (mode) => set({ cameraMode: mode }),

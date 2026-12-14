@@ -3,81 +3,64 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LOCATION } from "@/data/vijayawadaData";
+import { PinIcon, SearchIcon } from "@/components/ui/icons";
 
-/** Sticky District-style top bar: logo, locked location, search, tabs. */
+/** Sticky top bar: wordmark, locked location, search, tabs. Opaque, no blur. */
 export default function Navbar() {
   const pathname = usePathname();
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0b0d12]/95 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-7xl items-center gap-4 px-4 sm:px-6">
-        <Link href="/" className="flex shrink-0 items-center gap-2">
-          <span className="grid h-8 w-8 place-items-center rounded-lg bg-[var(--brand)] text-base font-black text-white">
+    <header className="sticky top-0 z-40 border-b border-ink-700 bg-ink-900">
+      <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-3 sm:h-16 sm:gap-4 sm:px-5">
+        <Link
+          href="/"
+          className="flex shrink-0 items-center gap-2"
+          aria-label="CineView home"
+        >
+          <span className="grid h-7 w-7 place-items-center rounded-sm border border-crimson-600 bg-crimson-700 font-mono text-[13px] font-semibold text-paper-50">
             C
           </span>
-          <span className="hidden text-lg font-bold tracking-tight sm:block">
+          <span className="hidden text-[15px] font-semibold tracking-tight text-paper-50 sm:block">
             CineView
           </span>
         </Link>
 
-        {/* Location — locked to Vijayawada, Andhra Pradesh */}
-        <button
-          type="button"
-          className="flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5"
-          title="Your city is locked for this demo"
+        {/* Location is fixed for this catalogue. */}
+        <div
+          className="flex min-w-0 items-center gap-1.5 border-l border-ink-700 pl-2 sm:pl-3"
+          title="City is fixed for this catalogue"
         >
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            className="shrink-0 text-[var(--brand)]"
-          >
-            <path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11Z" />
-            <circle cx="12" cy="10" r="2.6" />
-          </svg>
+          <PinIcon size={14} className="shrink-0 text-slate-500" />
           <span className="min-w-0">
-            <span className="block truncate text-[13px] font-semibold leading-tight">
+            <span className="block truncate text-[12px] font-medium leading-tight text-paper-100">
               {LOCATION.city}
             </span>
-            <span className="block truncate text-[10px] leading-tight text-white/45">
+            <span className="block truncate font-mono text-[9px] uppercase tracking-[0.1em] leading-tight text-slate-500">
               {LOCATION.state}
             </span>
           </span>
-        </button>
+        </div>
 
-        <label className="ml-auto flex min-w-0 flex-1 max-w-md items-center gap-2 rounded-lg bg-white/8 px-3 py-2 ring-1 ring-white/10 focus-within:ring-white/25">
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            className="text-white/40"
-          >
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-3.5-3.5" />
-          </svg>
+        <label className="ml-auto flex min-w-0 flex-1 items-center gap-2 border border-ink-600 px-2.5 py-1.5 focus-within:border-ink-500 sm:max-w-xs">
+          <SearchIcon size={14} className="shrink-0 text-slate-500" />
           <input
-            placeholder="Search for movies, theatres…"
-            className="w-full bg-transparent text-sm outline-none placeholder:text-white/35"
-            aria-label="Search movies and theatres"
+            placeholder="Search films, theatres"
+            className="w-full min-w-0 bg-transparent text-[12px] text-paper-100 outline-none placeholder:text-slate-500"
+            aria-label="Search films and theatres"
           />
         </label>
 
-        <nav className="hidden items-center gap-1 text-sm sm:flex">
+        <nav className="hidden items-center gap-1 sm:flex">
           <Link
             href="/"
-            className={`rounded-lg px-3 py-1.5 font-medium ${
+            aria-current={pathname === "/" ? "page" : undefined}
+            className={`px-2.5 py-1.5 text-[12px] font-medium transition-colors duration-100 ${
               pathname === "/"
-                ? "bg-white/10 text-white"
-                : "text-white/55 hover:text-white"
+                ? "border-b-2 border-crimson-500 text-paper-50"
+                : "border-b-2 border-transparent text-slate-400 hover:text-paper-50"
             }`}
           >
-            Movies
+            Films
           </Link>
         </nav>
       </div>

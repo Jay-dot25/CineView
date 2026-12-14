@@ -2,18 +2,18 @@ import type { SeatStatus } from "@/types";
 
 /**
  * ---------------------------------------------------------------------------
- * CineView 3D — bridge protocol
+ * CineView 3D: bridge protocol
  * ---------------------------------------------------------------------------
  * The Chrome extension scrapes a live seat map (e.g. district.in) and posts it
  * into the `/embed` route. This file is the single contract shared by all three
  * parties, so it lives in the app rather than only in the extension folder:
  *
- *   content script  ──CINEVIEW_LOAD_LAYOUT──▶  /embed (this app)
- *   /embed          ──CINEVIEW_SEATS_CHANGED─▶  content script
- *   content script  ◀──apply to the real DOM──
+ *   content script   sends CINEVIEW_LOAD_LAYOUT    to   /embed (this app)
+ *   /embed           sends CINEVIEW_SEAT_TOGGLED   to   content script
+ *   content script   applies it to the real DOM
  *
- * Everything crossing the boundary is plain JSON — no class instances, no
- * functions — because `postMessage` structured-clones the payload and the
+ * Everything crossing the boundary is plain JSON, no class instances, no
+ * functions, because `postMessage` structured-clones the payload and the
  * extension's injector may run in a different world.
  * ---------------------------------------------------------------------------
  */
@@ -21,6 +21,12 @@ import type { SeatStatus } from "@/types";
 export const MSG_LOAD_LAYOUT = "CINEVIEW_LOAD_LAYOUT";
 export const MSG_SEATS_CHANGED = "CINEVIEW_SEATS_CHANGED";
 export const MSG_READY = "CINEVIEW_EMBED_READY";
+/**
+ * Host to viewer: the user clicked a seat on the *page's* own 2D map.
+ * The viewer applies it as a toggle so both surfaces stay identical.
+ */
+export const MSG_TOGGLE_SEAT = "CINEVIEW_TOGGLE_SEAT";
+/** Host to viewer: re-parse the same screen, keep the selection, refresh status. */
 
 /** Horizontal position of the screen on the source page's seat map. */
 export type ScreenPosition = "bottom" | "top";
@@ -36,7 +42,7 @@ export interface EmbedSeat {
   id: string;
   /** Printed seat number, e.g. `"10"`. */
   label: string;
-  /** 0-based grid column — preserves exact gaps and aisles. */
+  /** 0-based grid column, preserves exact gaps and aisles. */
   colIndex: number;
   status: SeatStatus;
   /** Opaque key used to find the real DOM node on the host page. */
@@ -69,6 +75,36 @@ export interface EmbedLayoutPayload {
 export interface LoadLayoutMessage {
   type: typeof MSG_LOAD_LAYOUT;
   payload: EmbedLayoutPayload;
+  /**
+   * True when this is the same screen re-parsed (status refresh / Re-scan):
+   * geometry is reloaded but the user's selection is preserved.
+   */
+  rescan?: boolean;
+}
+
+export interface ToggleSeatMessage {
+  type: typeof MSG_TOGGLE_SEAT;
+  /** Seat id in the viewer's own scheme, e.g. `"F-10"`. */
+  seatId: string;
+}
+
+/**
+ * Viewer to host: mirror ONE seat toggle onto the page.
+ *
+ * Carried per seat rather than as a diff, so the content script can decide
+ * whether the page already agrees and skip a redundant click. `domKey` is the
+ * element key the parser stamped, which is the only reliable way back to the
+ * real button; `seatId` is included for diagnostics and for hosts that key
+ * their own state by seat id.
+ */
+export const MSG_SEAT_TOGGLED = "CINEVIEW_TOGGLE_SEAT_APPLY";
+
+export interface SeatToggledMessage {
+  type: typeof MSG_SEAT_TOGGLED;
+  seatId: string;
+  domKey: string;
+  /** The state the viewer believes the seat should now be in. */
+  selected: boolean;
 }
 
 /** Sent back to the host page whenever the user's selection changes in 3D. */
@@ -87,9 +123,11 @@ export interface ReadyMessage {
 export type BridgeMessage =
   | LoadLayoutMessage
   | SeatsChangedMessage
+  | ToggleSeatMessage
+  | SeatToggledMessage
   | ReadyMessage;
 
-/** Runtime guard — the payload comes from a content script, so verify it. */
+/** Runtime guard, the payload comes from a content script, so verify it. */
 export function isLoadLayoutMessage(data: unknown): data is LoadLayoutMessage {
   if (!data || typeof data !== "object") return false;
   const m = data as Record<string, unknown>;

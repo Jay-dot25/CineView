@@ -43,7 +43,7 @@ export function eyePosition(seat: Seat) {
  * A fixed 40° reference angle cannot describe a modern premium-large-format
  * auditorium: a 22 m IMAX screen subtends >90° in the middle of the rake, so a
  * fixed-angle bell would always elect the back wall. Instead each auditorium
- * declares a *design row* — the row the room is optically tuned around — and
+ * declares a *design row*, the row the room is optically tuned around, and
  * we take the FOV and eye-to-screen distance measured there as the reference.
  * The scoring then rewards the seats that reproduce those reference values.
  *
@@ -95,7 +95,7 @@ export function scoringReference(preset: Preset): ScoringReference {
  * Horizontal FOV score relative to the room's reference angle.
  *
  * Seats reproduces the design angle almost exactly at full marks; the curve is
- * asymmetric — an over-wide angle quickly becomes head-turning, while drifting
+ * asymmetric, an over-wide angle quickly becomes head-turning, while drifting
  * narrow slowly loses immersion. Both tails are Gaussian so the "sweet band"
  * spans a whole cluster of rows rather than a single row.
  */
@@ -301,7 +301,7 @@ export function isAisleSeat(seat: Seat, rowSeats: Seat[]): boolean {
  * Both seats are in the same row and directly side-by-side with **no gap
  * between them** in the 2D matrix. Using grid columns rather than world-space
  * gaps means an explicit `null` column (a walkway or an asymmetric cutout)
- * always breaks a pair — exactly as it does on the printed map.
+ * always breaks a pair, exactly as it does on the printed map.
  */
 export function isContiguousPair(a: Seat, b: Seat): boolean {
   return (
@@ -331,12 +331,12 @@ export type RecommendMode =
 /**
  * Pick the best seat(s) for a given preference preset.
  *
- * - bestOverall   → highest composite Seat Quality Score.
- * - adjacentPair  → highest combined score for two contiguous seats in one row
+ * - bestOverall   to highest composite Seat Quality Score.
+ * - adjacentPair  to highest combined score for two contiguous seats in one row
  *                   without an aisle splitting them.
- * - immersion     → widest acceptable FOV with no severe neck strain and a
+ * - immersion     to widest acceptable FOV with no severe neck strain and a
  *                   clear sightline.
- * - aisleAccess   → highest score among seats directly on a walkway.
+ * - aisleAccess   to highest score among seats directly on a walkway.
  */
 export function recommendSeats(
   seats: Seat[],

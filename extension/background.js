@@ -1,18 +1,19 @@
 /**
- * CineView 3D — MV3 service worker.
+ * CineView 3D: MV3 service worker.
  *
  * Deliberately stateless: it only wires the toolbar popup to the content script
- * and seeds default settings. The seat map itself never passes through here —
- * scraping and rendering both happen in the tab, so a sleeping service worker
- * can never break the flow.
+ * and seeds default settings. The seat map never passes through here, so a
+ * sleeping service worker cannot break the flow.
  */
 
 const DEFAULTS = {
   // Where the /embed viewer is served. Point this at the deployed origin once
   // the app is hosted, or keep localhost while developing.
   viewerUrl: "http://localhost:3000/embed",
-  autoOpen: false,
 };
+
+/* The `autoOpen` setting is gone. The overlay never opens without a click, so
+   there is nothing left for it to configure. */
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.storage.sync.get(DEFAULTS, (v) => {

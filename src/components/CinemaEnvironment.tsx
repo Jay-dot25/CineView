@@ -6,14 +6,14 @@ import { useBookingStore } from "@/store/useBookingStore";
 
 /**
  * ---------------------------------------------------------------------------
- * CineView 3D — auditorium shell built from the explicit seat matrix
+ * CineView 3D: auditorium shell built from the explicit seat matrix
  * ---------------------------------------------------------------------------
  * Nothing here is a generic hall. Every tread is derived from the grid:
  *
  *   • one carpeted platform per *seat row*, sized to that row's occupied span
  *     (so an asymmetric wing leaves real walkway, not phantom floor seats);
  *   • each cross-aisle becomes its own wider, darker landing at the correct
- *     height and Z — the step users actually walk down;
+ *     height and Z, the step users actually walk down;
  *   • each void column run becomes a lit centre/side aisle.
  *
  * Lighting is the four-source rig from the realism pass: screen bounce
@@ -78,7 +78,7 @@ export default function CinemaEnvironment() {
       <hemisphereLight intensity={0.18} color="#b9cdf0" groundColor="#0a0c11" />
 
       {/* ---------------------------------------------------------------- */}
-      {/* Screen bounce — dominant light source                            */}
+      {/* Screen bounce, dominant light source                            */}
       {/* ---------------------------------------------------------------- */}
       <rectAreaLight
         position={[0, layout.screenCenter.y, layout.screenZ + 0.45]}

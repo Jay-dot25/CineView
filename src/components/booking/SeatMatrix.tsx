@@ -1,20 +1,20 @@
 "use client";
 
 import { useMemo } from "react";
-import type { AuditoriumGrid, GridLayout, Seat } from "@/types";
+import type { GridLayout, Seat } from "@/types";
 
 /**
  * ---------------------------------------------------------------------------
- * The 2D booking map — literally the seat matrix, rendered
+ * The 2D booking map: the seat matrix rendered literally
  * ---------------------------------------------------------------------------
  * Rows are the `AuditoriumGrid` rows in order. A `null` cell renders as an
- * empty gap (walkway), so the SC 3 house shows its 6-seat left wing on rows
- * J–H, its 3-seat wing below, the 3-column notch on the left of the lower
- * rows, and the cross-aisle between F and E — exactly as printed.
+ * empty gap (walkway), so a house with wings and a cross-aisle shows them
+ * exactly as printed.
  *
  * Clicking a cell toggles that precise seat, which is the same object the 3D
- * hall renders: one id, one status, two views.
- * ---------------------------------------------------------------------------
+ * hall renders: one id, one status, two views. The same component is used
+ * standalone on the booking page and as the left-hand panel inside the 3D view,
+ * so a click there means the same thing everywhere.
  */
 
 interface Props {
@@ -22,17 +22,32 @@ interface Props {
   selectedIds: string[];
   onToggle: (id: string) => void;
   onHover?: (id: string | null) => void;
+  /** Smaller cells for the in-3D side panel. */
+  compact?: boolean;
+  /** Hide the screen bar / tier column when the host supplies its own header. */
+  showChrome?: boolean;
+  className?: string;
 }
 
-function seatLabel(seat: Seat) {
-  return seat.number;
-}
+/* Seat fill tokens. The bright palette stays 2D-only; 3D chairs keep their
+   realistic materials. Light stone paper, crimson for "yours", warm grey for
+   occupied, muted amber for a transient hold. */
+const STATE = {
+  available:
+    "border-paper-400 bg-paper-100 text-slate-700 hover:border-crimson-500 hover:bg-crimson-50",
+  selected: "border-crimson-600 bg-crimson-500 text-paper-50",
+  locked: "border-warn bg-warn/15 text-warn cursor-not-allowed",
+  booked: "border-paper-400/60 bg-paper-300 text-paper-500 cursor-not-allowed",
+} as const;
 
 export default function SeatMatrix({
   layout,
   selectedIds,
   onToggle,
   onHover,
+  compact = false,
+  showChrome = true,
+  className,
 }: Props) {
   const { grid } = layout;
 
@@ -60,93 +75,105 @@ export default function SeatMatrix({
     return m;
   }, [layout.seats]);
 
-  const cols = usedCols.max - usedCols.min + 1;
+  const cols = Math.max(1, usedCols.max - usedCols.min + 1);
+  const cell = compact ? 18 : 26;
+  const height = compact ? 16 : 22;
+  const gap = compact ? 2 : 2;
+  const labelW = compact ? 20 : 28;
 
   return (
-    <div className="w-full overflow-x-auto">
+    <div
+      className={`w-full overflow-x-auto scrollbar-thin ${className ?? ""}`}
+      aria-label="Seat map"
+    >
       <div
-        className="mx-auto flex min-w-max flex-col items-center gap-[3px] py-2"
-        style={{ ["--seat" as string]: "26px" }}
+        className="mx-auto flex min-w-max flex-col items-center py-1"
+        style={{ gap: gap + 1 }}
       >
         {grid.rows.map((entry, entryIndex) => {
           if (entry.kind === "aisle") {
             return (
               <div
                 key={`aisle-${entryIndex}`}
-                className="flex w-full items-center gap-2 py-[3px]"
+                className="flex w-full items-center gap-2 px-2 py-1"
               >
-                <span className="h-px flex-1 border-t border-dashed border-neutral-300" />
-                <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-neutral-400">
-                  Walkway
-                </span>
-                <span className="h-px flex-1 border-t border-dashed border-neutral-300" />
+                <span className="h-px flex-1 bg-paper-400" />
+                {!compact && (
+                  <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-slate-500">
+                    Walkway
+                  </span>
+                )}
+                <span className="h-px flex-1 bg-paper-400" />
               </div>
             );
           }
 
           const rowSeats = byRow.get(entry.label) ?? new Map<number, Seat>();
-          const seatsInRow = entry.cells.filter(Boolean) as NonNullable<
-            (typeof entry.cells)[number]
-          >[];
+          const seatsInRow = entry.cells.filter(Boolean);
           const firstTier = seatsInRow[0]?.tier;
           const tier = grid.tiers.find((t) => t.id === firstTier);
-          const header = tier?.label;
 
           return (
             <div key={entry.label} className="flex items-center gap-2">
-              <span className="w-7 shrink-0 text-right font-mono text-[10px] font-bold text-neutral-400">
+              <span
+                className="shrink-0 text-right font-mono text-[10px] font-medium text-slate-500"
+                style={{ width: labelW }}
+              >
                 {entry.label}
               </span>
 
-              <div className="flex gap-[2px]">
+              <div className="flex" style={{ gap }}>
                 {Array.from({ length: cols }, (_, i) => {
                   const col = usedCols.min + i;
                   const seat = rowSeats.get(col);
                   if (!seat) {
-                    // Empty floor / walkway. Rendered as a spacer so every
-                    // column keeps its true width.
+                    // Empty floor / walkway. A spacer keeps every column true.
                     return (
                       <span
                         key={`void-${col}`}
+                        aria-hidden
                         className="block"
-                        style={{ width: 26, height: 22 }}
+                        style={{ width: cell, height }}
                       />
                     );
                   }
                   const selected = selectedIds.includes(seat.id);
-                  const booked = seat.status === "booked";
-                  const locked = seat.status === "locked";
-
-                  const style = selected
-                    ? "border-emerald-600 bg-emerald-500 text-white"
-                    : booked
-                    ? "border-transparent bg-neutral-200 text-neutral-300"
-                    : locked
-                    ? "border-amber-300 bg-amber-100 text-amber-400"
-                    : "border-neutral-300 bg-white text-neutral-700 hover:border-emerald-500 hover:bg-emerald-50";
+                  const state = selected ? "selected" : seat.status;
 
                   return (
                     <button
                       key={seat.id}
                       type="button"
-                      disabled={booked || locked}
+                      disabled={seat.status === "booked" || seat.status === "locked"}
                       onClick={() => onToggle(seat.id)}
                       onMouseEnter={() => onHover?.(seat.id)}
                       onMouseLeave={() => onHover?.(null)}
-                      title={`Row ${seat.row} · Seat ${seat.number} · ${seat.tierLabel} ₹${seat.price}${booked ? " · Occupied" : ""}`}
-                      className={`flex h-[22px] w-[26px] items-center justify-center border text-[9px] font-semibold transition-colors ${style} ${
-                        booked || locked ? "cursor-not-allowed" : "cursor-pointer"
+                      onFocus={() => onHover?.(seat.id)}
+                      aria-pressed={selected}
+                      aria-label={`Row ${seat.row} seat ${seat.number}, ${seat.tierLabel}, ${seat.status}`}
+                      title={`Row ${seat.row} · Seat ${seat.number} · ${seat.tierLabel} ₹${seat.price}${
+                        seat.status === "booked"
+                          ? " · Occupied"
+                          : seat.status === "locked"
+                          ? " · On hold"
+                          : ""
                       }`}
+                      className={`flex items-center justify-center rounded-sm border font-mono font-medium transition-colors duration-100 ${
+                        STATE[state]
+                      } ${compact ? "text-[8px]" : "text-[9px]"}`}
+                      style={{ width: cell, height }}
                     >
-                      {booked ? "×" : seatLabel(seat)}
+                      {seat.status === "booked" ? "×" : seat.number}
                     </button>
                   );
                 })}
               </div>
 
-              <span className="w-14 shrink-0 truncate pl-1 text-[9px] font-medium text-neutral-400">
-                {header}
-              </span>
+              {!compact && (
+                <span className="w-16 shrink-0 truncate pl-1 text-[9px] font-medium uppercase tracking-wide text-slate-500">
+                  {showChrome ? tier?.label : ""}
+                </span>
+              )}
             </div>
           );
         })}
@@ -155,24 +182,20 @@ export default function SeatMatrix({
   );
 }
 
-/** Curved "SCREEN THIS WAY" bar, drawn above the seat matrix. */
+/**
+ * Screen bar.
+ *
+ * A flat trapezoid in two tones with a mono caption. No gradient mesh, no
+ * glow: the shape alone reads as a cinema screen.
+ */
 export function ScreenBar({ label }: { label: string }) {
   return (
-    <div className="mx-auto w-full max-w-2xl px-6">
-      <svg viewBox="0 0 600 46" className="w-full" aria-hidden>
-        <defs>
-          <linearGradient id="scr" x1="0" x2="1">
-            <stop offset="0%" stopColor="#d4d4d8" />
-            <stop offset="50%" stopColor="#a1a1aa" />
-            <stop offset="100%" stopColor="#d4d4d8" />
-          </linearGradient>
-        </defs>
-        <path
-          d="M18 40 Q 300 -4 582 40 L 582 26 Q 300 -18 18 26 Z"
-          fill="url(#scr)"
-        />
+    <div className="mx-auto w-full max-w-md px-4">
+      <svg viewBox="0 0 400 26" className="w-full" aria-hidden>
+        <path d="M10 22 Q 200 2 390 22 L 390 16 Q 200 -4 10 16 Z" fill="#C8C4B8" />
+        <path d="M10 16 Q 200 -4 390 16" stroke="#AE4B45" strokeWidth="1.5" fill="none" />
       </svg>
-      <p className="mt-1 text-center text-[10px] font-bold uppercase tracking-[0.32em] text-neutral-400">
+      <p className="mt-1 text-center font-mono text-[9px] font-medium uppercase tracking-[0.3em] text-slate-500">
         {label}
       </p>
     </div>
