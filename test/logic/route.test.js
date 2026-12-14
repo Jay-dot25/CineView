@@ -365,7 +365,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   }
 
   {
-    /* The failing case: a seat-layout route whose grid has not painted. The
+    /* The empty case: a seat-layout route whose grid has not painted. The
        popup opens the overlay anyway, and the user must be told why it is
        empty rather than left with a blank frame. */
     const win = await makePage("https://www.district.in/movies/seat-layout/99999");
