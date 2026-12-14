@@ -18,6 +18,7 @@ district.in seat layout                  /embed (Next.js route)
 | Guarantee | Where it is enforced |
 | --- | --- |
 | Nothing opens without a click | `content.js` has no auto-open path at all; `openOverlay` is reached only from the button and the popup |
+| A click always shows something | the overlay mounts and paints before the parse; a failed scan shows an inline error with counts and Retry, never a blank frame |
 | Nothing is injected off the seat route | `routes.js` allowlist, checked by `sync()` and by the popup before it asks the tab to do anything; `unmountButton()` on every route change |
 | A supported tab that will not answer is explained, not dismissed | `popup.js` and `background.js` separate "no content script in this tab" (reload needed) from "this page is not supported" |
 | Route changes are noticed | `pushState` / `replaceState` wrappers, `popstate`, `hashchange`, plus a 700 ms path poll |
@@ -216,8 +217,26 @@ A frame ends, and the buffer resets, on four signals:
 3. a full-canvas background `fillRect`, also tested in transformed space;
 4. more than 40ms with no draw calls: the next burst is a new paint tick.
 
-Only the latest frame is kept. Merging frames was the `339 seats` bug: a pan
-produced the old room and the new one side by side, with row `Z` twice.
+A frame is judged by what it drew. A burst with **15 or more seat-number
+`fillText` calls** is a whole room and replaces the frame; a smaller burst is an
+incremental repaint (a selection highlight, a hover, a minimap tick) and is
+painted onto the last full room by position. Merging *every* frame was the
+`339 seats` bug; dropping the room for every small repaint was the `0 seats`
+bug, and the threshold is what separates them.
+
+The frame is also discarded outright when `canvas.width`/`height` is
+reassigned, and when the page URL changes: a showtime switch inside BookMyShow's
+SPA (`/1748/` to `/1749/`) paints a different room in the same canvas.
+
+Every parse logs one line, whether or not it found anything:
+
+```
+[CineView 3D BMS] scan canvases=2 #0 1200x900 boxes=274 texts=289
+  seatTexts=274 ACCEPTED | #1 150x110 boxes=8 texts=0 seatTexts=0
+  rejected: too few numbers
+[CineView 3D BMS] source=canvas seats=274 rows=12 labels=AA,...,Z status=263/9/2
+[CineView 3D BMS] no seats: domSeats=0 canvasBoxes=0 canvasTexts=0 orphanNumbers=0
+```
 
 It wraps only, never redirects: every call still reaches the page with its
 original arguments and return value, and a capture failure is swallowed rather
@@ -267,6 +286,25 @@ clientX = rect.left + (canvasX / canvas.width)  * rect.width
 
 Row labels, tier headers and seats all end up in that one space, which is what
 lets a sticky DOM rail label a canvas row at a device pixel ratio of 3.
+
+### The overlay
+
+A click on **View in 3D** mounts a full-screen overlay first and parses second,
+so nothing can fail invisibly. The overlay carries a title bar with a live
+status line and a close button, a loader with a spinner, and an error surface
+that replaces the loader when something goes wrong.
+
+| Failure | What the user sees |
+| --- | --- |
+| no seats found | "No seat grid found on this page", the reason, seat/box/number/row counts, **Retry Scan** |
+| the viewer never answers in 5s | "The 3D viewer did not respond", the address, frame and handshake state, **Retry Scan** |
+| the frame loads but never acknowledges | "The 3D viewer is not answering", handshake attempts, seats parsed |
+
+`content.js` sends `CINEVIEW_LOAD_LAYOUT` on `CINEVIEW_EMBED_READY`, and also
+re-sends every 300ms for up to 3s from the iframe's `load` until the viewer
+replies `CINEVIEW_ACK`. That closes the race in both directions: the viewer may
+mount before the host's listener exists, and the host may post before the
+viewer's listener exists.
 
 ### Selection round trip
 

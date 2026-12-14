@@ -22,6 +22,15 @@ export const MSG_LOAD_LAYOUT = "CINEVIEW_LOAD_LAYOUT";
 export const MSG_SEATS_CHANGED = "CINEVIEW_SEATS_CHANGED";
 export const MSG_READY = "CINEVIEW_EMBED_READY";
 /**
+ * Viewer to host: "I have applied that layout."
+ *
+ * The host re-sends until it hears this. Readiness alone is not proof of
+ * delivery: the viewer can mount and announce before the host's listener is
+ * attached, and a single fire-and-forget post can land before this frame's
+ * listener exists.
+ */
+export const MSG_ACK = "CINEVIEW_ACK";
+/**
  * Host to viewer: the user clicked a seat on the *page's* own 2D map.
  * The viewer applies it as a toggle so both surfaces stay identical.
  */

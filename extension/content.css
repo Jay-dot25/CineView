@@ -68,15 +68,30 @@
 /* Overlay                                                                     */
 /* --------------------------------------------------------------------------- */
 
+/* The overlay is the one surface that must never lose a fight with the host
+   page's stylesheet. Every property that could hide it is pinned. */
 .cineview-overlay {
   position: fixed !important;
   inset: 0 !important;
-  z-index: 2147483600 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  z-index: 2147483647 !important;
   display: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  transform: none !important;
+  visibility: visible !important;
 }
 
 .cineview-overlay.cineview-open {
-  display: block !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: stretch !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
 }
 
 .cineview-backdrop {
@@ -88,6 +103,8 @@
 .cineview-panel {
   position: absolute !important;
   inset: 12px !important;
+  display: flex !important;
+  flex-direction: column !important;
   overflow: hidden !important;
   border: 1px solid #2a2d32 !important;
   border-radius: 6px !important;
@@ -103,29 +120,204 @@
   }
 }
 
+/* A single bar carries the title, the live status and the one way out. */
+.cineview-bar {
+  display: flex !important;
+  flex: 0 0 auto !important;
+  align-items: center !important;
+  gap: 10px !important;
+  padding: 8px 10px 8px 12px !important;
+  border-bottom: 1px solid #23262b !important;
+  background: #0e0f11 !important;
+  color: #f2f3f5 !important;
+  font: 500 12px/1.3 "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif !important;
+}
+
+.cineview-bar-title {
+  flex: 0 0 auto !important;
+  letter-spacing: 0.02em !important;
+}
+
+.cineview-bar-status {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  color: #8b9098 !important;
+  font-size: 11px !important;
+}
+
+.cineview-close {
+  flex: 0 0 auto !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 28px !important;
+  height: 28px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 1px solid #2a2d32 !important;
+  border-radius: 4px !important;
+  background: #18191c !important;
+  color: #c8ccd2 !important;
+  cursor: pointer !important;
+}
+
+.cineview-close:hover {
+  border-color: #3a3e45 !important;
+  color: #f2f3f5 !important;
+}
+
+.cineview-close:focus-visible {
+  outline: 2px solid #ae4b45 !important;
+  outline-offset: 2px !important;
+}
+
 .cineview-iframe {
   display: block !important;
+  flex: 1 1 auto !important;
   width: 100% !important;
   height: 100% !important;
+  min-height: 0 !important;
   border: 0 !important;
   background: #111214 !important;
 }
 
 .cineview-loader {
   position: absolute !important;
-  inset: 0 !important;
-  display: grid !important;
-  place-items: center !important;
+  inset: 45px 0 0 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 12px !important;
   background: #111214 !important;
   color: #8b9098 !important;
   font: 400 12px/1.4 "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif !important;
   letter-spacing: 0.02em !important;
   transition: opacity 120ms ease !important;
+  z-index: 2 !important;
 }
 
 .cineview-loader-hidden {
   opacity: 0 !important;
   pointer-events: none !important;
+  display: none !important;
+}
+
+/* A rotating ring, no glow and no colour pulse: motion only. */
+.cineview-spinner {
+  width: 22px !important;
+  height: 22px !important;
+  border: 2px solid #2a2d32 !important;
+  border-top-color: #c4645e !important;
+  border-radius: 50% !important;
+  animation: cineview-spin 900ms linear infinite !important;
+}
+
+@keyframes cineview-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* --------------------------------------------------------------------------- */
+/* Inline error state                                                          */
+/* --------------------------------------------------------------------------- */
+
+.cineview-error {
+  position: absolute !important;
+  inset: 45px 0 0 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  justify-content: center !important;
+  gap: 10px !important;
+  padding: 24px !important;
+  overflow-y: auto !important;
+  background: #111214 !important;
+  color: #c8ccd2 !important;
+  font: 400 12px/1.5 "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif !important;
+  z-index: 3 !important;
+}
+
+.cineview-error[hidden] {
+  display: none !important;
+}
+
+.cineview-error-title {
+  margin: 0 !important;
+  color: #f2f3f5 !important;
+  font: 600 14px/1.3 "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif !important;
+}
+
+.cineview-error-detail {
+  margin: 0 !important;
+  max-width: 52ch !important;
+  color: #8b9098 !important;
+}
+
+.cineview-counts {
+  display: grid !important;
+  grid-template-columns: auto auto !important;
+  gap: 2px 14px !important;
+  margin: 2px 0 0 0 !important;
+  padding: 8px 10px !important;
+  border: 1px solid #23262b !important;
+  border-radius: 4px !important;
+  background: #18191c !important;
+  font: 400 11px/1.6 "IBM Plex Mono", ui-monospace, monospace !important;
+}
+
+.cineview-counts dt {
+  margin: 0 !important;
+  color: #8b9098 !important;
+}
+
+.cineview-counts dd {
+  margin: 0 !important;
+  color: #f2f3f5 !important;
+  word-break: break-all !important;
+}
+
+.cineview-error-actions {
+  display: flex !important;
+  gap: 8px !important;
+  margin-top: 4px !important;
+}
+
+.cineview-retry,
+.cineview-dismiss {
+  height: 30px !important;
+  padding: 0 12px !important;
+  border-radius: 4px !important;
+  font: 600 11px/1 "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif !important;
+  cursor: pointer !important;
+}
+
+.cineview-retry {
+  border: 1px solid #ae4b45 !important;
+  background: #c4645e !important;
+  color: #fbfaf7 !important;
+}
+
+.cineview-retry:hover {
+  background: #ae4b45 !important;
+}
+
+.cineview-retry:disabled {
+  opacity: 0.6 !important;
+  cursor: default !important;
+}
+
+.cineview-dismiss {
+  border: 1px solid #2a2d32 !important;
+  background: #18191c !important;
+  color: #c8ccd2 !important;
+}
+
+.cineview-dismiss:hover {
+  border-color: #3a3e45 !important;
+  color: #f2f3f5 !important;
 }
 
 /* The host page must not scroll behind a full-screen overlay. */
@@ -134,10 +326,20 @@ html.cineview-locked body {
   overflow: hidden !important;
 }
 
+/* On a phone BMS keeps a checkout bar at the bottom of the viewport. The
+   button sits above it, clear of both "Pay" and the screen edge. */
+@media (max-width: 640px) {
+  .cineview-fab {
+    right: 12px !important;
+    bottom: 76px !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cineview-fab,
   .cineview-loader,
-  .cineview-shake {
+  .cineview-shake,
+  .cineview-spinner {
     animation: none !important;
     transition: none !important;
   }
