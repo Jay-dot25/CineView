@@ -476,9 +476,18 @@
         attempts: (captured && captured.attempts) || 0,
       };
       var result = null;
+      var parseError = "";
       try {
         result = window.__CineViewBmsParser.parse({ captured: captured });
       } catch (e) {
+        // A parser that throws is not an empty page, and saying so is the
+        // difference between "this map has no seats" and a bug to go and fix.
+        parseError = String((e && e.message) || e);
+        try {
+          console.error("[CineView 3D BMS] the parser threw", e);
+        } catch (e2) {
+          /* no console */
+        }
         result = null;
       }
       if (result && result.payload) {
@@ -486,13 +495,18 @@
         return;
       }
       // Nothing to build, but the reason still has to reach the overlay.
+      var fallbackReason;
+      if (parseError) fallbackReason = "the parser failed: " + parseError;
+      else if (captured && captured.hookAlive === false) fallbackReason = "the page hook did not answer";
+      else fallbackReason = "no seats found";
       done(
         result || {
           payload: null,
-          reason: captured && captured.hookAlive === false ? "the page hook did not answer" : "no seats found",
-          diagnostics: {},
+          reason: fallbackReason,
+          diagnostics: parseError ? { parseError: parseError } : {},
         }
       );
+      if (parseError) state.lastParseError = parseError;
     });
   }
 
@@ -592,25 +606,46 @@
         state.scanQueued = false;
         var d = (result && result.diagnostics) || {};
         var cap = state.lastCapture || {};
-        showError({
-          title: "No seat grid found on this page",
-          detail:
+        var counts = [
+          ["Hook replied", cap.hookAlive ? "yes" : "no"],
+          ["Konva stages", String(cap.stageCount || 0)],
+          ["Konva seats", String(cap.seatGroupCount || 0)],
+          ["Konva rows", String(d.konvaRoom && d.konvaRoom.used ? d.konvaRoom.used + " seats used" : "0")],
+          ["Konva drop", (d.konvaRoom && d.konvaRoom.dropReason) || "none"],
+          ["Hook error", cap.konvaError || cap.injectError || "none"],
+          ["Seats in the page", String(d.domSeats || 0)],
+          ["Boxes captured", String(d.rawBoxes || 0)],
+          ["Numbers captured", String(d.rawTexts || 0)],
+          ["Rows found", String(d.rows || 0)],
+          ["Scan time", elapsed + " ms"],
+        ];
+        if (d.parseError) counts.push(["Parser error", d.parseError]);
+        /* The message must match the telemetry. If the hook saw seat groups,
+           "this map had no seat records" is a lie that hides a reader bug, so
+           that case says exactly what happened instead. */
+        var detail;
+        if (cap.seatGroupCount > 0) {
+          detail =
+            "CineView read " +
+            cap.seatGroupCount +
+            " seat records from the page but could not build a room from them. " +
+            (d.konvaRoom && d.konvaRoom.dropReason && d.konvaRoom.dropReason !== "none"
+              ? "Dropped seats: " + d.konvaRoom.dropReason + ". "
+              : "") +
+            (d.parseError ? "Parser error: " + d.parseError + ". " : "") +
+            (result && result.reason ? "Reason: " + result.reason + "." : "");
+        } else {
+          detail =
             "CineView looked for the seat map and found nothing to read. " +
             (result && result.reason ? "Reason: " + result.reason + ". " : "") +
             (cap.hookAlive
               ? "The page hook answered but this map had no seat records in it."
-              : "The page hook did not answer, so the map was read from the page itself."),
-          counts: [
-            ["Hook replied", cap.hookAlive ? "yes" : "no"],
-            ["Konva stages", String(cap.stageCount || 0)],
-            ["Konva seats", String(cap.seatGroupCount || 0)],
-            ["Hook error", cap.konvaError || cap.injectError || "none"],
-            ["Seats in the page", String(d.domSeats || 0)],
-            ["Boxes captured", String(d.rawBoxes || 0)],
-            ["Numbers captured", String(d.rawTexts || 0)],
-            ["Rows found", String(d.rows || 0)],
-            ["Scan time", elapsed + " ms"],
-          ],
+              : "The page hook did not answer, so the map was read from the page itself.");
+        }
+        showError({
+          title: "No seat grid found on this page",
+          detail: detail,
+          counts: counts,
         });
         return;
       }

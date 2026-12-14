@@ -819,6 +819,190 @@ console.log("\ncollections: Konva's lists are not arrays, and seatObj holds func
     parsed && parsed.summary.seats);
 }
 
+/* ================================================================== */
+/* The live CCTL page: 274 records that parsed to nothing               */
+/* ================================================================== */
+
+console.log("\nlive: 274 seat records with live handlers must become 274 seats");
+{
+  /* Reproduces the reported page exactly: two stages, one of them larger and
+     carrying no seat records at all, and a 379x418 room whose group and rect
+     attrs hold real Konva event handlers. The pipeline is the whole one:
+     hook -> capture -> wire clone -> content.js -> parser. */
+  const dom = new JSDOM(
+    `<!doctype html><html><body>
+      <h1>Vija</h1>
+      <div class="venue">PVP Square Mall: Vijayawada | Thu, 17 December, 2026 | 7:15 PM</div>
+      <div class="seat-map-wrap"></div>
+    </body></html>`,
+    {
+      runScripts: "outside-only",
+      pretendToBeVisual: true,
+      url: "https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1751/20261217",
+    }
+  );
+  const win = dom.window;
+  win.getComputedStyle = () => ({
+    backgroundColor: "rgb(250,250,250)",
+    color: "rgb(40,40,40)",
+    overflowY: "visible",
+    overflowX: "visible",
+    borderTopColor: "rgba(0,0,0,0)",
+    opacity: "1",
+    pointerEvents: "auto",
+  });
+
+  const konva = makeKonva();
+  /* The bigger, blank stage comes first: a reader that picks by area instead
+     of by seat records would find nothing and fall through to the canvas. */
+  const blank = buildStage(win, konva, { width: 1200, height: 900, top: 0, left: 0 });
+  const room = buildStage(win, konva, { width: 379, height: 418, top: 120, left: 40 });
+  for (let i = 0; i < 30; i++) {
+    blank.layer.add(new konva.Node("Rect", { x: i * 12, y: 20, width: 10, height: 10, fill: "#E5E5E5" }));
+  }
+  win.Konva = { stages: [blank.stage, room.stage] };
+
+  /* The live handlers: the group, the tile and `seatObj` all carry functions. */
+  const hover = function (e) {
+    e.target.getStage().container().style.cursor = "pointer";
+  };
+  const drawn = [];
+  let y = 24;
+  CCTL_ROWS.forEach((spec) => {
+    if (spec.aisle) {
+      y += AISLE_EXTRA;
+      return;
+    }
+    let col = spec.offset || 0;
+    let number = 1;
+    spec.blocks.forEach((count, bi) => {
+      for (let k = 0; k < count; k++) {
+        const label = String(number);
+        const seatId = "CCTL:" + spec.label + ":" + label;
+        const group = new konva.Node("Group", {
+          x: 24 + col * PITCH,
+          y,
+          id: seatId,
+          onMouseEnter: hover,
+          onMouseLeave: hover,
+          seatObj: {
+            seatId,
+            rowNumber: spec.label,
+            displaySeatNumber: label,
+            curPrice: spec.label.charCodeAt(0) % 2 ? 345 : 227,
+            seatType: "available",
+            seatStatus: 1,
+            onClick: function (e) {
+              e.cancelBubble = true;
+            },
+          },
+        });
+        group.add(
+          new konva.Node("Rect", {
+            x: 162,
+            y: 113,
+            width: 22,
+            height: 22,
+            fill: FILL.available,
+            stroke: FILL.availableStroke,
+            onMouseEnter: hover,
+          })
+        );
+        group.add(new konva.Node("Text", { x: 7, y: 6, text: label, fontSize: 10 }));
+        room.layer.add(group);
+        drawn.push({ row: spec.label, label, seatId });
+        col += 1;
+        number += 1;
+      }
+      if (bi < spec.blocks.length - 1) col += 2;
+    });
+    y += ROW_H;
+  });
+  room.layer.add(new konva.Node("Image", { x: 20, y: y + 30, width: 320, height: 26, alt: "Screen This Way" }));
+
+  check("the room fixture is the live 274 seats", drawn.length === 274, drawn.length);
+
+  win.eval(read("metadata.js"));
+  win.eval(read("layoutCache.js"));
+  win.eval(read("bmsCanvasHook.js"));
+  win.eval(read("bmsParser.js"));
+
+  const captured = win.__CineViewBmsHook.capture();
+  check("the hook counts all 274 seat groups", captured.seatGroupCount === 274, captured.seatGroupCount);
+  check("and extracts all 274 seats", captured.konva.seats.length === 274, captured.konva.seats.length);
+  check("from the stage that has them, not the larger blank one",
+    captured.konva.stage.stages === 2 && captured.konva.stage.groups === 274,
+    captured.konva.stage);
+  check("the nested rect offset is kept",
+    captured.konva.seats[0].x === 24 + 162 && captured.konva.seats[0].y === 24 + 113,
+    [captured.konva.seats[0].x, captured.konva.seats[0].y]);
+
+  /* The real handoff: the reply is cloned exactly as postMessage would, so a
+     function that survived stripping fails here instead of on the live page. */
+  const wire = JSON.parse(JSON.stringify(captured));
+  check("the reply survives the wire with all 274 seats",
+    wire.konva && wire.konva.seats.length === 274, wire.konva && wire.konva.seats.length);
+
+  /* content.js, exactly as the extension loads it. */
+  win.chrome = {
+    runtime: { lastError: null, sendMessage: (m, cb) => cb && cb(undefined), onMessage: { addListener: () => {} } },
+    storage: { sync: { get: (d, cb) => cb(d) } },
+  };
+  win.eval(read("routes.js"));
+  win.eval(read("content.js"));
+
+  const parsed = win.__CineViewBmsParser.parse({ captured: wire });
+  check("the parse succeeds instead of throwing", !!parsed, parsed && parsed.reason);
+  check("the source is konva, not canvas", parsed && parsed.source === "konva", parsed && parsed.source);
+  check("all 274 seats reach the payload", parsed && parsed.summary && parsed.summary.seats === 274,
+    parsed && parsed.summary);
+  check("the rows are the 12 drawn rows", parsed && parsed.summary && parsed.summary.rows === 12,
+    parsed && parsed.summary && parsed.summary.rows);
+  check("every seat kept a printed number",
+    parsed &&
+      parsed.payload.rows.every((r) => r.seats.every((s) => /^\d{1,2}$/.test(String(s.label)))));
+  check("no seat is a spacer or a phantom",
+    parsed && parsed.payload.rows.reduce((n, r) => n + r.seats.length, 0) === 274);
+  check("the diagnostics report nothing dropped",
+    parsed && parsed.diagnostics.konvaRoom && parsed.diagnostics.konvaRoom.dropReason === "none",
+    parsed && parsed.diagnostics.konvaRoom);
+
+  /* The canvas path must not be consulted when Konva answered. */
+  const log = [];
+  const originalInfo = win.console.info;
+  win.console.info = (...args) => log.push(args.join(" "));
+  const again = win.__CineViewBmsParser.parse({ captured: wire });
+  win.console.info = originalInfo;
+  /* The `scan canvases=0` line is the capture report, not the canvas reader:
+     what must not happen is the draw-call pairing running at all. */
+  check("the canvas reader is never consulted",
+    again.source === "konva" &&
+      again.diagnostics.rawBoxes === 0 &&
+      again.diagnostics.canvasSeats === 0 &&
+      !log.some((l) => /source=canvas/.test(l)),
+    again.diagnostics && [again.diagnostics.rawBoxes, again.diagnostics.canvasSeats]);
+  check("one konva debug line is logged",
+    log.some((l) =>
+      /konva debug: seatGroupCount=274 extractedSeats=274 usableSeats=274 parsedRows=12 dropReason=none/.test(l)
+    ),
+    log.filter((l) => /konva debug/.test(l)));
+
+  /* And a broken read must explain itself instead of reading as an empty map. */
+  const orphaned = JSON.parse(JSON.stringify(wire));
+  orphaned.konva.seats.forEach((s) => {
+    delete s.rowLabel;
+  });
+  const broken = win.__CineViewBmsParser.parse({ captured: orphaned });
+  check("seats without a row are refused, not invented", broken.payload === null, broken && broken.payload);
+  check("and the reason names the shortfall",
+    /274 Konva seats but none could be placed/.test(broken.reason) &&
+      /274 of 274 \(no row=274\)/.test(broken.reason),
+    broken.reason);
+  check("the diagnostics carry the drop reason",
+    broken.diagnostics.konvaRoom && broken.diagnostics.konvaRoom.dropReason === "274 of 274 (no row=274)",
+    broken.diagnostics.konvaRoom);
+}
+
 console.log("\ninjection: a second copy of the hook is a no-op");
 {
   /* `chrome.scripting.executeScript` can land on a tab that already has the

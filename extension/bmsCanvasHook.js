@@ -961,28 +961,91 @@
     return out;
   }
 
-  /** The child of a seat group that is drawn, by class name where available. */
+  /** A node's Konva class name, without letting a broken node throw. */
+  function nodeClass(node) {
+    try {
+      if (typeof node.getClassName === "function") return String(node.getClassName() || "");
+      return String((node && (node.className || (node.attrs && node.attrs.name))) || "");
+    } catch (e) {
+      return "";
+    }
+  }
+
+  /**
+   * The child of a seat group that is drawn, by class name.
+   *
+   * The direct children are tried first, because that is how the page draws a
+   * seat: a `Group` holding a `Rect` and the number's `Text`. Some builds wrap
+   * the tile one level deeper, so a second, bounded pass looks inside a child
+   * `Group` before giving up. The tile keeps its own offset either way, which is
+   * why every candidate comes back with its parent so the reader can sum them.
+   */
   function seatParts(group) {
     var rect = null;
     var text = null;
-    var children = [];
-    try {
-      children = toArrayLike(typeof group.getChildren === "function" ? group.getChildren() : group.children);
-    } catch (e) {
-      children = [];
-    }
-    for (var i = 0; i < children.length; i++) {
-      var c = children[i];
-      var name = "";
+    var rectParent = null;
+    var textParent = null;
+
+    function childrenOf(node) {
       try {
-        name = typeof c.getClassName === "function" ? c.getClassName() : c.className || "";
+        return toArrayLike(typeof node.getChildren === "function" ? node.getChildren() : node.children);
       } catch (e) {
-        name = "";
+        return [];
       }
-      if (!rect && /rect/i.test(name)) rect = c;
-      if (!text && /text/i.test(name)) text = c;
     }
-    return { rect: rect, text: text };
+
+    function take(node, parent) {
+      var name = nodeClass(node);
+      // `Rect` is the tile. `Circle` is a wheelchair icon, which is drawn but
+      // is not the seat's box, so it is not a tile.
+      if (!rect && /^rect$|rect$/i.test(name)) {
+        rect = node;
+        rectParent = parent;
+      } else if (!text && /^text$|text$/i.test(name)) {
+        text = node;
+        textParent = parent;
+      }
+    }
+
+    var direct = childrenOf(group);
+    for (var i = 0; i < direct.length; i++) take(direct[i], group);
+    if (!rect || !text) {
+      for (var j = 0; j < direct.length; j++) {
+        if (/^group$|group$/i.test(nodeClass(direct[j]))) {
+          var inner = childrenOf(direct[j]);
+          for (var k = 0; k < inner.length; k++) take(inner[k], direct[j]);
+        }
+      }
+    }
+    return { rect: rect, text: text, rectParent: rectParent, textParent: textParent };
+  }
+
+  /**
+   * A coordinate, from `x()` or from `attrs.x`, never `NaN`.
+   *
+   * Konva exposes both, and a node in a test double or a stripped build can
+   * have only the attribute. A single `NaN` here silently drops the seat, and a
+   * dropped seat is how a 274 seat room parses to nothing, so a coordinate that
+   * cannot be read is `0` and is visible in the snapshot rather than fatal.
+   */
+  function coordOf(node, axis) {
+    if (!node) return 0;
+    try {
+      if (typeof node[axis] === "function") {
+        var viaFn = Number(node[axis]());
+        if (isFinite(viaFn)) return viaFn;
+      }
+    } catch (e) {
+      /* fall through to the attribute */
+    }
+    var viaAttr = attrOf(node, axis);
+    var n = Number(viaAttr);
+    return isFinite(n) ? n : 0;
+  }
+
+  /** The summed offset of a node and its seat group, in stage coordinates. */
+  function offsetOf(node, parent, axis) {
+    return coordOf(node, axis) + (parent && parent !== node ? coordOf(parent, axis) : 0);
   }
 
   function num(value, fallback) {
@@ -1051,14 +1114,19 @@
       var rect = parts.rect;
       var text = parts.text;
 
-      var rectX = rect ? num(rect.x(), 0) : 0;
-      var rectY = rect ? num(rect.y(), 0) : 0;
-      var x = num(group.x(), 0) + rectX;
-      var y = num(group.y(), 0) + rectY;
-      var width = rect ? num(rect.width(), num(attrOf(rect, "width"), 0)) : 0;
-      var height = rect ? num(rect.height(), num(attrOf(rect, "height"), 0)) : 0;
-      if (!width) width = num(attrOf(group, "width"), 22);
-      if (!height) height = num(attrOf(group, "height"), 22);
+      /* A tile nested inside a sub-group still has to land where the page drew
+         it, so the sub-group's own offset is added to the group's. */
+      var rectParent = parts.rectParent && parts.rectParent !== group ? parts.rectParent : null;
+      var rectX = offsetOf(rect, rectParent, "x");
+      var rectY = offsetOf(rect, rectParent, "y");
+      var x = coordOf(group, "x") + rectX;
+      var y = coordOf(group, "y") + rectY;
+      var width = rect ? coordOf(rect, "width") : 0;
+      var height = rect ? coordOf(rect, "height") : 0;
+      if (!width) width = num(attrOf(group, "width"), 0);
+      if (!height) height = num(attrOf(group, "height"), 0);
+      if (!width) width = 22;
+      if (!height) height = 22;
 
       var fill = attrOf(rect, "fill");
       var stroke = attrOf(rect, "stroke");
