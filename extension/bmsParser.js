@@ -533,16 +533,76 @@
    */
   function konvaRows(snapshot) {
     var seats = (snapshot && snapshot.seats) || [];
-    if (!seats.length) return null;
+    var report = {
+      rows: [],
+      pitch: 0,
+      origin: 0,
+      extracted: seats.length,
+      used: 0,
+      dropped: { noRow: 0, noPosition: 0, noLabel: 0 },
+      sample: seats.length ? seats[0] : null,
+    };
+    if (!seats.length) {
+      report.dropReason = "the snapshot carried no seats";
+      return report;
+    }
+
+    /* A seat is only usable if it has a row and a position. Everything else
+       (the printed number, the price, the status) has a sane fallback, but a
+       seat without those two cannot be placed at all, so it is counted rather
+       than silently vanishing: an unexplained shortfall is how a 274-seat room
+       turns into "no seats found". */
+    var usable = [];
+    seats.forEach(function (seat) {
+      var label = String(
+        seat.rowLabel === undefined || seat.rowLabel === null
+          ? seat.row || seat.rowNumber || ""
+          : seat.rowLabel
+      ).trim();
+      if (!label) {
+        report.dropped.noRow += 1;
+        return;
+      }
+      var x = finiteOr(seat.x, NaN);
+      var y = finiteOr(seat.y, NaN);
+      if (!isFinite(x) || !isFinite(y)) {
+        report.dropped.noPosition += 1;
+        return;
+      }
+      var number = String(seat.label === undefined || seat.label === null ? "" : seat.label).trim();
+      if (!number && !seat.accessible) {
+        // Konva draws a wheelchair space with an icon and no number; that is
+        // still a seat, but only when the hook said so. Anything else with no
+        // number cannot be named, so it is not a seat.
+        report.dropped.noLabel += 1;
+        return;
+      }
+      usable.push({
+        rowLabel: label,
+        label: number,
+        seatId: String(seat.seatId || label + "-" + number),
+        accessible: !!seat.accessible,
+        price: finiteOr(seat.price, 0),
+        x: x,
+        y: y,
+        width: finiteOr(seat.width, 22) || 22,
+        height: finiteOr(seat.height, 22) || 22,
+        fill: seat.fill,
+        stroke: seat.stroke,
+        status: String(seat.status || "available"),
+      });
+    });
+    report.used = usable.length;
+    if (!usable.length) {
+      report.dropReason = droppedText(report);
+      return report;
+    }
 
     var byRow = new Map();
-    seats.forEach(function (seat) {
-      var label = String(seat.rowLabel || "").trim();
-      if (!label) return;
-      if (!byRow.has(label)) byRow.set(label, []);
-      byRow.get(label).push(seat);
+    usable.forEach(function (seat) {
+      if (!byRow.has(seat.rowLabel)) byRow.set(seat.rowLabel, []);
+      byRow.get(seat.rowLabel).push(seat);
     });
-    if (!byRow.size) return null;
 
     /* The pitch comes from the seats themselves: the median gap between
        neighbours in a row is one column, whatever the zoom was. A gap of three
@@ -564,7 +624,7 @@
     var pitch = median(gaps) || 28;
 
     var origin = Infinity;
-    seats.forEach(function (s) {
+    usable.forEach(function (s) {
       if (s.x < origin) origin = s.x;
     });
     if (!isFinite(origin)) origin = 0;
@@ -624,7 +684,28 @@
       return a.y - b.y;
     });
 
-    return { rows: rows, pitch: pitch, origin: origin };
+    report.rows = rows;
+    report.pitch = pitch;
+    report.origin = origin;
+    report.dropReason = droppedText(report);
+    return report;
+  }
+
+  /** A finite number, or the fallback. Never NaN, never a string. */
+  function finiteOr(value, fallback) {
+    var n = Number(value);
+    return isFinite(n) ? n : fallback;
+  }
+
+  /** The short, human-readable version of what a Konva read lost. */
+  function droppedText(report) {
+    var lost = report.extracted - report.used;
+    if (!lost) return "none";
+    var parts = [];
+    if (report.dropped.noRow) parts.push("no row=" + report.dropped.noRow);
+    if (report.dropped.noPosition) parts.push("no position=" + report.dropped.noPosition);
+    if (report.dropped.noLabel) parts.push("no number=" + report.dropped.noLabel);
+    return lost + " of " + report.extracted + " (" + parts.join(", ") + ")";
   }
 
   /**
@@ -642,6 +723,45 @@
     if (screen.y < top) return "top";
     if (screen.y > bottom) return "bottom";
     return "bottom";
+  }
+
+  /**
+   * One line, whenever the main world reported seat groups.
+   *
+   * A Konva read that produces nothing has to be able to say why in the
+   * console, in one line, without a debugger: how many groups the hook counted,
+   * how many seats survived the extraction, how many rows the parser built and
+   * what was dropped. Without this, a 274 seat room that parses to zero looks
+   * exactly like an empty map.
+   */
+  function logKonvaDebug(report, parsedRows, diagnostics, quiet) {
+    if (quiet || !report) return;
+    var sample = report.sample
+      ? {
+          seatId: report.sample.seatId,
+          rowLabel: report.sample.rowLabel,
+          label: report.sample.label,
+          x: report.sample.x,
+          y: report.sample.y,
+          width: report.sample.width,
+          height: report.sample.height,
+          price: report.sample.price,
+          status: report.sample.status,
+        }
+      : null;
+    try {
+      console.info(
+        "[CineView 3D BMS] konva debug:",
+        "seatGroupCount=" + ((diagnostics && diagnostics.konvaSeats) || 0),
+        "extractedSeats=" + report.extracted,
+        "usableSeats=" + report.used,
+        "parsedRows=" + parsedRows,
+        "dropReason=" + (report.dropReason || "none"),
+        "sampleSeat=" + JSON.stringify(sample)
+      );
+    } catch (e) {
+      /* a missing console is not a parse failure */
+    }
   }
 
   /** Tier headers drawn on the stage, in the same unzoomed coordinates. */
@@ -1429,6 +1549,12 @@
     var source = "dom";
     var tiers = [];
     var labels = [];
+    /* The rows the payload is built from. It used to be assigned without being
+       declared, which is a ReferenceError under strict mode: on a live Konva
+       page that killed the parse at the Konva branch and returned `null`, which
+       the overlay could only render as "no seats found" while the hook had just
+       reported 274. It is declared here, once, for every path. */
+    var rows = [];
     var diagnostics = {
       domSeats: domSeats.length,
       konvaSeats: (konva && konva.seats && konva.seats.length) || 0,
@@ -1443,6 +1569,14 @@
        draw-call capture is guaranteed to see. The canvas and the DOM are the
        fallbacks for a build without the stage. */
     var konvaRoom = konva ? konvaRows(konva) : null;
+    if (konvaRoom) {
+      diagnostics.konvaRoom = {
+        extracted: konvaRoom.extracted,
+        used: konvaRoom.used,
+        dropped: konvaRoom.dropped,
+        dropReason: konvaRoom.dropReason || "none",
+      };
+    }
     if (konvaRoom && konvaRoom.rows.length) {
       source = "konva";
       seats = [];
@@ -1530,7 +1664,20 @@
     }
 
     if (!seats.length) {
-      diagnostics.reason = "no seats found";
+      var noSeatReason = "no seats found";
+      /* The one case that must never be vague: the hook saw Konva seat groups
+         and the payload still has none. That is a reader bug, not an empty
+         map, and it says so. */
+      if (konvaRoom && konvaRoom.extracted > 0) {
+        noSeatReason =
+          "the page reported " +
+          konvaRoom.extracted +
+          " Konva seats but none could be placed, dropped " +
+          (konvaRoom.dropReason || "unknown");
+      }
+      diagnostics.reason = noSeatReason;
+      diagnostics.dropReason = konvaRoom ? konvaRoom.dropReason || "none" : "no konva snapshot";
+      if (konva && konva.seats && konva.seats.length) logKonvaDebug(konvaRoom, 0, diagnostics, quiet);
       try {
         if (!quiet) console.info(
           "[CineView 3D BMS] no seats:",
@@ -1538,12 +1685,14 @@
           "canvasBoxes=" + diagnostics.rawBoxes,
           "canvasTexts=" + (diagnostics.rawTexts || 0),
           "orphanNumbers=" + diagnostics.orphanNumbers,
-          "captured=" + (captured && captured.canvases ? captured.canvases.length : 0)
+          "captured=" + (captured && captured.canvases ? captured.canvases.length : 0),
+          "konvaSeats=" + (konva && konva.seats ? konva.seats.length : 0),
+          "konvaReason=" + (konvaRoom ? konvaRoom.dropReason || "none" : "no snapshot")
         );
       } catch (e) {
         /* ignore */
       }
-      return { payload: null, summary: null, reason: "no seats found", diagnostics: diagnostics };
+      return { payload: null, summary: null, reason: noSeatReason, diagnostics: diagnostics };
     }
 
     /* Konva rows arrive already grouped by the page's own row number and
@@ -1610,6 +1759,7 @@
     /* Konva gets its own line because it is a different kind of evidence: the
        page's own records, with an exact count per status and per tier. */
     if (source === "konva") {
+      logKonvaDebug(konvaRoom, bundle.payload.rows.length, diagnostics, quiet);
       var byStatus = { available: 0, booked: 0, selected: 0 };
       bundle.payload.rows.forEach(function (r) {
         r.seats.forEach(function (seat) {

@@ -479,7 +479,26 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     check("the hook matches every bookmyshow page, not only seat layouts",
       !!hookScript && (hookScript.matches || []).some((m) => /bookmyshow\.com\/\*/.test(m)),
       hookScript && hookScript.matches);
-    check("the manifest version moved with the fix", manifest.version === "1.5.0", manifest.version);
+    check("the manifest version moved with the fix", manifest.version === "1.6.0", manifest.version);
+
+    /* The parse body must declare every variable it assigns. `rows` was
+       assigned without a declaration, which is a ReferenceError under strict
+       mode in a real V8 context (jsdom quietly creates a global instead), so
+       the Konva branch died mid-parse and every live Konva page came back as
+       "no seats found". A static check is what catches this class of bug. */
+    const parserSrc = fs.readFileSync(path.join(__dirname, "..", "..", "extension/bmsParser.js"), "utf8");
+    const parseBody = parserSrc.slice(
+      parserSrc.indexOf("function parse(options)"),
+      parserSrc.indexOf("window.__CineViewBmsParser")
+    );
+    const declared = (parseBody.match(/^\s*var\s+([A-Za-z0-9_$, ]+)/gm) || []).join(", ");
+    check("parse() declares the rows it builds", /\brows\b/.test(declared), declared.slice(0, 120));
+    check("and it declares them before the Konva branch assigns them",
+      parseBody.indexOf("var rows") >= 0 && parseBody.indexOf("var rows") < parseBody.indexOf("rows = konvaRoom.rows"));
+    check("a Konva shortfall is named, not swallowed",
+      /none could be placed/.test(parserSrc) && /function logKonvaDebug/.test(parserSrc));
+    check("the parser reports what it dropped",
+      /dropped: \{ noRow: 0, noPosition: 0, noLabel: 0 \}/.test(parserSrc) && /function droppedText/.test(parserSrc));
   }
 
   console.log(`\n${pass} passed, ${fail} failed`);

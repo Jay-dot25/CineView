@@ -350,6 +350,38 @@ surfaces agree on what the page actually did.
   screen=bottom stages=2 tiers=3D EXECUTIVE 212 | 3D GOLD 330
 ```
 
+### When Konva reports seats and the payload is still empty
+
+The first live run of this reader reported `Konva seats: 274` in the overlay and
+`source=konva` never appeared in the console. The parse body assigned `rows`
+without declaring it, which is a `ReferenceError` under strict mode in the
+isolated world, so the Konva branch died and the overlay could only say "no
+seats found". The lesson is in the code now:
+
+- `parse()` declares `rows` once, before any branch assigns it, and a static
+  test asserts it. jsdom quietly creates a global for an undeclared assignment,
+  a real V8 context throws, which is why this only appeared live.
+- `konvaRows()` returns a report, not just rows: `extracted`, `used`,
+  `dropped { noRow, noPosition, noLabel }` and a `dropReason`. A seat is kept
+  when it has a row and a position; a missing number is only accepted for a
+  wheelchair space the hook marked `accessible`.
+- whenever the hook reported seat groups, one line is logged:
+
+```
+[CineView 3D BMS] konva debug: seatGroupCount=274 extractedSeats=274 usableSeats=274 parsedRows=12 dropReason=none sampleSeat={"seatId":"CCTL:Z:1","rowLabel":"Z","label":"1","x":186,"y":137,"width":22,"height":22,"price":227,"status":"available"}
+```
+
+- the overlay's diagnostics box shows `Konva rows` and `Konva drop` beside the
+  hook telemetry, and when `Konva seats` is above zero the message says the
+  records were read but could not be placed, with the drop reason, instead of
+  "this map had no seat records in it".
+- a parser that throws is reported as a parser error, not as an empty map.
+
+Seat geometry is read defensively: the child `Rect` is found among direct
+children and, failing that, inside a child sub-group (its offset summed in), and
+every coordinate comes from `x()`/`y()`/`width()`/`height()` with the `attrs`
+fallback, so a `NaN` can never quietly drop a seat.
+
 ### What the canvas fallback records
 
 `clearRect`, `beginPath`, `rect`, `roundRect`, `moveTo`, `lineTo`, `arcTo`,
