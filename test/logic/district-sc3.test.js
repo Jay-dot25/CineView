@@ -30,6 +30,7 @@ const { JSDOM } = require("jsdom");
 const ROOT = path.join(__dirname, "..", "..");
 const PARSER = fs.readFileSync(path.join(ROOT, "extension/seatParser.js"), "utf8");
 const CACHE = fs.readFileSync(path.join(ROOT, "extension/layoutCache.js"), "utf8");
+const META = fs.readFileSync(path.join(ROOT, "extension/metadata.js"), "utf8");
 
 /* ------------------------------ geometry ------------------------------ */
 
@@ -243,6 +244,7 @@ win.getComputedStyle = function (el) {
   return Object.assign(base, { backgroundColor: "rgb(248, 246, 241)" });
 };
 
+win.eval(META);
 win.eval(PARSER);
 win.eval(CACHE);
 const cache = win.eval("window.__CineViewCache");
@@ -352,13 +354,16 @@ if (res) {
   check("theatre name comes from the header subtitle",
     res.payload.theatreName === "Capital Cinemas Trendset Mall, Vijayawada",
     res.payload.theatreName);
-  check("screen comes from the active showtime pill, not the first pill",
-    res.payload.screenLabel === "SC 3", res.payload.screenLabel);
+  check("screen label comes from the active showtime pill, not the first pill",
+    res.payload.screenLabel === "SC 3 CHRISTIE 4K", res.payload.screenLabel);
+  check("the cache token is the short room name",
+    res.payload.screenKey === "SC 3", res.payload.screenKey);
+  check("no navbar chrome leaked into the venue", !/Login/i.test(res.payload.theatreName));
   check("the subtitle line is kept as the theatre info",
     /^17 Dec, 11:10 AM at Capital Cinemas Trendset Mall, Vijayawada$/.test(res.payload.theatreInfo),
     res.payload.theatreInfo);
 
-  const key = cache.keyFor(res.payload.theatreName, res.payload.screenLabel);
+  const key = cache.keyFor(res.payload.theatreName, res.payload.screenKey);
   check("cache key is theatre::screen, normalised",
     key === "capital cinemas trendset mall vijayawada::sc 3", key);
   check("the key is stable across case and punctuation",

@@ -154,7 +154,7 @@ C.load("INOX LEPL Icon", "Audi 2", "aa", (hit) => {
 function done() {
   /* ------------------------------------------------------------------ */
 console.log("\nschema version guard");
-check("the schema is version 2", C.CACHE_VERSION === 2, C.CACHE_VERSION);
+check("the schema is version 3", C.CACHE_VERSION === 3, C.CACHE_VERSION);
 {
   // An entry written by the 399-seat parser must never be served again.
   const stale = {
@@ -183,9 +183,9 @@ check("the schema is version 2", C.CACHE_VERSION === 2, C.CACHE_VERSION);
   };
   C.save({ theatreName: "Capital Cinemas", screenName: "SC 3", payload, fingerprint: "ff" }, () => {
     const rec = backing["capital cinemas::sc 3"];
-    check("a saved entry records version 2", rec && rec.version === 2, rec && rec.version);
+    check("a saved entry records version 3", rec && rec.version === 3, rec && rec.version);
     C.load("Capital Cinemas", "SC 3", "ff", (hit) => {
-      check("a v2 entry still hits", hit.hit === true);
+      check("a current-version entry still hits", hit.hit === true);
     });
   });
 }

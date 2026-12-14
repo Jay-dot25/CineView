@@ -63,7 +63,9 @@ function handleOpen() {
     const url = (tab && tab.url) || "";
 
     if (!url || !urlSupported(url)) {
-      statusEl.textContent = /district\.in/i.test(url)
+      statusEl.textContent = /bookmyshow\.com/i.test(url)
+        ? "Open a seat-layout page on bookmyshow.com first."
+        : /district\.in/i.test(url)
         ? "Open a seat-layout page on district.in first."
         : "Open a seat-layout page, or the local test page, first.";
       return;
@@ -147,8 +149,13 @@ function render() {
 
       const name = document.createElement("span");
       name.className = "screen-name";
+      // `screenName` is the label with the time already taken off, so it stands
+      // alone. A record saved before that fix may still carry a concatenated
+      // name; the purge in layoutCache removes those on the next read.
       name.textContent = item.screenName || item.theatreName || "Saved screen";
-      name.title = name.textContent;
+      name.title = [item.theatreName, item.screenName, item.showTime]
+        .filter(Boolean)
+        .join(" · ");
 
       const sub = document.createElement("span");
       sub.className = "screen-sub";
@@ -160,6 +167,16 @@ function render() {
       theatre.className = "screen-sub";
       theatre.textContent = item.theatreName || "Unknown theatre";
       theatre.title = theatre.textContent;
+
+      // Where it came from, so two sites with the same venue name stay apart.
+      if (item.site) {
+        const origin = document.createElement("span");
+        origin.className = "screen-sub";
+        origin.textContent =
+          (item.site === "bookmyshow" ? "BookMyShow" : item.site === "district" ? "District" : item.site) +
+          (item.showTime ? " · " + item.showTime : "");
+        meta.appendChild(origin);
+      }
 
       meta.appendChild(name);
       meta.appendChild(theatre);

@@ -1,8 +1,8 @@
 # CineView 3D: Chrome extension (Manifest V3)
 
-Adds one compact **View in 3D** button to a live seat-layout page (District, and
-anything else with a scrapeable seat grid) and opens *that exact auditorium* in
-a real-time 3D viewer.
+Adds one compact **View in 3D** button to a live seat-layout page on
+**BookMyShow** and **District**, and opens *that exact auditorium* in a
+real-time 3D viewer.
 
 ```
 district.in seat layout                  /embed (Next.js route)
@@ -45,6 +45,7 @@ Set the viewer origin in the popup (defaults to `http://localhost:3000/embed`).
 
 | Page | Support |
 | --- | --- |
+| `https://in.bookmyshow.com/.../seat-layout/...` | yes, the only BookMyShow route that gets a button |
 | `https://district.in/.../seat-layout/...` | yes, the only District route that gets a button |
 | `http://localhost:3000/test/district-seatmap.html` | yes, the bundled test page |
 | `http://127.0.0.1:3000/test/district-seatmap.html` | yes, the same page by IP |
@@ -52,7 +53,8 @@ Set the viewer origin in the popup (defaults to `http://localhost:3000/embed`).
 | any other page | no |
 
 The rule lives in one file, `routes.js`, and the content script and the popup
-both call it, so they cannot disagree about a URL. A tab that was open before
+both call it, so they cannot disagree about a URL. `isSupportedSeatLayoutUrl()`
+is the single predicate: a supported host **and** a `/seat-layout` pathname. A tab that was open before
 the extension loaded has no content script in it: the popup then says
 "Reload this tab once to connect CineView 3D" rather than pretending the page is
 unsupported.
@@ -187,6 +189,58 @@ Two details the converter handles so the 3D hall matches the page:
 `hasCrossAisleBefore` means the walkway is **in front of** that row (closer to
 the screen), so it is emitted between it and the row below it.
 
+## BookMyShow
+
+BookMyShow draws the grid into a `<canvas>`, so there are no seat elements to
+read on most venues. Two files handle it:
+
+| File | World | Role |
+| --- | --- | --- |
+| `bmsCanvasHook.js` | `MAIN`, `document_start` | Wraps a fixed list of `CanvasRenderingContext2D` methods and records what was drawn |
+| `bmsParser.js` | isolated, `document_idle` | Turns either the recorded draw calls or the DOM into the viewer payload |
+
+### What the hook records
+
+`clearRect`, `beginPath`, `rect`, `roundRect`, `moveTo`, `lineTo`, `arcTo`,
+`fill`, `stroke`, `fillRect`, `strokeRect` and `fillText`. Every recorded
+position is pushed through `ctx.getTransform()`, so the capture is in canvas
+pixels and survives the page's own pan and zoom. A `clearRect` over most of the
+canvas, or a full-canvas background `fillRect`, starts a new frame; only the
+latest frame is kept, so a stale pan cannot duplicate the room.
+
+It wraps only, never redirects: every call still reaches the page with its
+original arguments and return value, and a capture failure is swallowed rather
+than thrown. It installs itself **only** on a `/seat-layout` pathname.
+
+### Why there are no phantom seats
+
+Every real BookMyShow seat, available and sold, prints a 1 to 2 digit number.
+An aisle, an empty wing or the cross-aisle has no number and no box. The parser
+pairs each number with the **smallest painted box containing it**, so a seat is
+a numbered box and a gap is nothing at all. There is no spacer to mistake for a
+chair.
+
+Statuses come from the box colours, matching BookMyShow's own legend:
+
+| State | Test |
+| --- | --- |
+| selected | solid green, `g > r + 25 && g > b + 25`, with light text |
+| available | light fill with a green hairline, or the amber `Bestseller` border |
+| booked | solid light grey, channels close together, around 175 to 235 |
+
+### Selection round trip
+
+A DOM seat is clicked directly. A canvas seat has no element, so its page point
+is stored (`seatActions`) and a full `pointerover`, `pointerenter`,
+`pointermove`, `pointerdown`, `mousedown`, `pointerup`, `mouseup`, `click`
+sequence is dispatched on the canvas at that coordinate; the frame is re-read
+120 ms later and only the statuses are sent back.
+
+### The minimap
+
+Selection, not capture, ignores it: the parser picks the largest canvas that
+carries at least ten seat numbers. The grey preview on the right has none.
+
 ## Testing without a real District account
 
 No headless browser is available in this environment, so the repo ships a static
@@ -195,6 +249,7 @@ wings, a booked pattern and a "screen this way" marker):
 
 ```
 public/test/district-seatmap.html     # served at http://localhost:3000/test/district-seatmap.html
+public/test/bms-seatmap.html          # the BookMyShow room, served the same way
 test/fixtures/district-seatmap.html   # the source copy
 ```
 
@@ -203,7 +258,14 @@ Start the app, load the extension, open
 It must be served over **http**: content scripts do not run on `file://`. Both
 `localhost:3000` and `127.0.0.1:3000` are allowed by `routes.js`.
 
-`test/logic/district-sc3.test.js` is the same idea in a different direction: it
+`public/test/bms-seatmap.html` is the BookMyShow room: the grid is painted into
+a canvas with its numbers, the minimap beside it has none, and clicking a seat
+repaints it green. Load the extension there to exercise the canvas path.
+
+`test/logic/bms-parser.test.js` drives the real `bmsCanvasHook.js` with
+simulated draw calls and then the real `bmsParser.js` over the capture, so the
+canvas path is tested without a browser. `test/logic/district-sc3.test.js` is
+the same idea in a different direction: it
 rebuilds the live SC 3 room cell by cell (12 rows, 271 seats, a 3 cell left wing,
 two 2 cell vertical aisles and a cross aisle between F and E) and asserts the
 exact row labels, seat numbers and column indices. If a spacer cell ever becomes
@@ -218,7 +280,10 @@ mapping exists for.
 | File | Role |
 | ---- | ---- |
 | `manifest.json` | MV3 declaration: permissions, content scripts, popup, icons |
-| `routes.js` | The single URL allowlist (District seat-layout only, plus the local test page) |
+| `routes.js` | The single URL allowlist: BookMyShow and District seat-layout routes, plus the local test pages |
+| `metadata.js` | Header text: leaf joining, chrome stripping, time and screen separation |
+| `bmsCanvasHook.js` | Main-world canvas recorder, `document_start`, BookMyShow only |
+| `bmsParser.js` | BookMyShow parser: canvas pairing, colours, rows, tiers, click targets |
 | `seatParser.js` | Scopes, filters and measures the grid into the payload above |
 | `layoutCache.js` | `chrome.storage.local` structure cache, hit/miss/merge |
 | `content.js` | Route watcher, the one button, the overlay, the selection mirror |

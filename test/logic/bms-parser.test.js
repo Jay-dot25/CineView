@@ -1,0 +1,604 @@
+/**
+ * ---------------------------------------------------------------------------
+ * BookMyShow: canvas capture and DOM reading
+ * ---------------------------------------------------------------------------
+ * BookMyShow draws its seat grid into a `<canvas>`, so this file's first half
+ * simulates the page's own draw calls through the real `bmsCanvasHook.js` and
+ * then runs the real `bmsParser.js` over what the hook recorded. Nothing about
+ * the room is passed in directly: the parser only ever sees recorded calls.
+ *
+ * The room is Capital Cinemas Trendset Mall, Vijayawada, `SC 3 Christie 4K`:
+ *
+ *   Z          17 seats                                  (back row)
+ *   J, I, H    6 seats, 2 aisle, 14 seats, 2 aisle, 5     = 25
+ *   G, F       3 wing, 3, 2 aisle, 14, 2 aisle, 5         = 22
+ *   cross aisle between F and E
+ *   E..AA      3 wing, 3, 2 aisle, 14, 2 aisle, 6         = 23
+ *
+ *   17 + 25 x 3 + 22 x 2 + 23 x 6 = 274 numbered boxes
+ *
+ * The invariant under test is the one BookMyShow makes possible: every real seat
+ * prints its number, so a seat is a number inside a box and an aisle is the
+ * absence of both. There is no spacer to mistake for a chair.
+ */
+const fs = require("fs");
+const path = require("path");
+const { JSDOM } = require("jsdom");
+
+const ROOT = path.join(__dirname, "..", "..");
+const read = (f) => fs.readFileSync(path.join(ROOT, "extension", f), "utf8");
+
+let pass = 0;
+let fail = 0;
+function check(name, cond, extra) {
+  if (cond) {
+    pass++;
+    console.log("  ok   " + name);
+  } else {
+    fail++;
+    console.log("  FAIL " + name + (extra !== undefined ? " :: " + JSON.stringify(extra) : ""));
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* A canvas surface jsdom does not have                                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Minimal `CanvasRenderingContext2D`.
+ *
+ * jsdom ships no canvas implementation, so the prototype has to exist before
+ * the hook loads. The methods here record nothing: the hook records, and the
+ * test only wants the hook's wrappers installed around a call that returns.
+ */
+function installCanvas(win) {
+  function Ctx() {}
+  Ctx.prototype.fillStyle = "#000";
+  Ctx.prototype.strokeStyle = "#000";
+  Ctx.prototype.lineWidth = 1;
+  Ctx.prototype.font = "10px sans-serif";
+  Ctx.prototype.textBaseline = "alphabetic";
+  Ctx.prototype.textAlign = "start";
+  Ctx.prototype.fill = function () {};
+  Ctx.prototype.stroke = function () {};
+  Ctx.prototype.fillRect = function () {};
+  Ctx.prototype.strokeRect = function () {};
+  Ctx.prototype.clearRect = function () {};
+  Ctx.prototype.beginPath = function () {};
+  Ctx.prototype.rect = function () {};
+  Ctx.prototype.roundRect = function () {};
+  Ctx.prototype.moveTo = function () {};
+  Ctx.prototype.lineTo = function () {};
+  Ctx.prototype.arcTo = function () {};
+  Ctx.prototype.fillText = function () {};
+  Ctx.prototype.strokeText = function () {};
+  Ctx.prototype.save = function () {};
+  Ctx.prototype.restore = function () {};
+  Ctx.prototype.translate = function () {};
+  Ctx.prototype.scale = function () {};
+  Ctx.prototype.getTransform = function () {
+    return { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+  };
+  win.CanvasRenderingContext2D = Ctx;
+  return Ctx;
+}
+
+/** A canvas element stand-in: pixel size plus a CSS position on the page. */
+function makeCanvas(win, Ctx, opts) {
+  const canvas = win.document.createElement("canvas");
+  canvas.width = opts.width;
+  canvas.height = opts.height;
+  canvas.getBoundingClientRect = () => ({
+    top: opts.top || 0,
+    left: opts.left || 0,
+    width: opts.cssWidth || opts.width,
+    height: opts.cssHeight || opts.height,
+    right: (opts.left || 0) + (opts.cssWidth || opts.width),
+    bottom: (opts.top || 0) + (opts.cssHeight || opts.height),
+  });
+  win.document.body.appendChild(canvas);
+  const ctx = new Ctx();
+  ctx.canvas = canvas;
+  ctx.font = "10px sans-serif";
+  return { canvas, ctx };
+}
+
+/* ------------------------------------------------------------------ */
+/* The room                                                            */
+/* ------------------------------------------------------------------ */
+
+const SEAT = 22; // seat box, in canvas pixels
+const PITCH = 26;
+const GUTTER = 26; // row label column
+const TIER_H = 34;
+const ROW_LABEL_H = 26;
+
+/**
+ * Rows, top to bottom as BookMyShow prints them (back to front).
+ * `blocks` are seat counts, with a 2 seat aisle inserted between them.
+ * `sold` lists the printed numbers that are sold.
+ */
+const ROWS = [
+  { label: "Z", wing: 0, blocks: [17], sold: [] },
+  { label: "J", wing: 0, blocks: [6, 14, 5], sold: [3, 4] },
+  { label: "I", wing: 0, blocks: [6, 14, 5], sold: [] },
+  { label: "H", wing: 0, blocks: [6, 14, 5], sold: [12] },
+  { label: "G", wing: 3, blocks: [3, 14, 5], sold: [] },
+  { label: "F", wing: 3, blocks: [3, 14, 5], sold: [] },
+  { aisle: true },
+  { label: "E", wing: 3, blocks: [3, 14, 6], sold: [1] },
+  { label: "D", wing: 3, blocks: [3, 14, 6], sold: [] },
+  { label: "C", wing: 3, blocks: [3, 14, 6], sold: [] },
+  { label: "B", wing: 3, blocks: [3, 14, 6], sold: [] },
+  { label: "A", wing: 3, blocks: [3, 14, 6], sold: [] },
+  { label: "AA", wing: 3, blocks: [3, 14, 6], sold: [5, 6] },
+];
+
+const TIERS = [
+  { at: 0, text: "₹330 3D GOLD" },
+  { at: 1, text: "₹212 3D EXECUTIVE" },
+];
+
+/* Colours, as BookMyShow's legend defines them. */
+const C = {
+  available: { fill: "rgb(255,255,255)", stroke: "rgb(30,150,90)" },
+  bestseller: { fill: "rgb(255,255,255)", stroke: "rgb(240,170,40)" },
+  selected: { fill: "rgb(52,168,83)", stroke: "rgb(52,168,83)" },
+  sold: { fill: "rgb(205,205,205)", stroke: "rgb(205,205,205)" },
+  number: "rgb(60,60,60)",
+  soldNumber: "rgb(245,245,245)",
+};
+
+/** Which rows are drawn in the Bestseller amber and the selected green. */
+const BESTSELLER = { G: [9, 10, 11, 12] };
+const SELECTED = { AA: [1, 2] };
+
+/**
+ * Paint the whole room through the context's own methods, exactly as a page
+ * would: a background, a tier header, the row label, then a box and a number
+ * per seat.
+ */
+function paintRoom(ctx, opts) {
+  const width = opts.width;
+  const height = opts.height;
+  // Frame start: a clear over the whole canvas.
+  ctx.clearRect(0, 0, width, height);
+  // A background wash, which must not be recorded as a seat.
+  ctx.fillStyle = "rgb(250,250,250)";
+  ctx.fillRect(0, 0, width, height);
+
+  let y = 30;
+  ROWS.forEach((spec, rowIndex) => {
+    const tier = TIERS.filter((t) => t.at === rowIndex)[0];
+    if (tier) {
+      ctx.fillStyle = "rgb(40,40,40)";
+      ctx.beginPath();
+      ctx.fillText(tier.text, 8, y + 10);
+      y += TIER_H;
+    }
+    if (spec.aisle) {
+      // The cross aisle is empty space: no boxes, no numbers.
+      y += ROW_LABEL_H;
+      return;
+    }
+
+    // The row label, at the left edge, on its own.
+    ctx.fillStyle = "rgb(90,90,90)";
+    ctx.beginPath();
+    ctx.fillText(spec.label, 8, y + SEAT * 0.7);
+
+    let col = spec.wing;
+    let number = 0;
+    spec.blocks.forEach((count, bi) => {
+      for (let k = 0; k < count; k++) {
+        number += 1;
+        const x = GUTTER + col * PITCH;
+        const style = styleFor(spec.label, number);
+        // The seat box: a rounded square, filled and given a hairline border.
+        ctx.fillStyle = style.fill;
+        ctx.strokeStyle = style.stroke;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(x, y, SEAT, SEAT, 3);
+        ctx.fill();
+        ctx.stroke();
+        // The printed number, inside the box.
+        ctx.fillStyle = style.text;
+        ctx.beginPath();
+        ctx.fillText(String(number), x + SEAT / 2 - 3, y + SEAT * 0.7);
+        col += 1;
+      }
+      if (bi < spec.blocks.length - 1) col += 2; // a 2 seat aisle
+    });
+    y += ROW_LABEL_H + 4;
+  });
+
+  // The screen caption, below every row.
+  ctx.fillStyle = "rgb(80,80,80)";
+  ctx.beginPath();
+  ctx.fillText("All eyes this way please", width / 2 - 50, y + 30);
+  return { bottom: y + 30 };
+}
+
+function styleFor(label, number) {
+  if ((SELECTED[label] || []).indexOf(number) >= 0) {
+    return { fill: C.selected.fill, stroke: C.selected.stroke, text: "rgb(255,255,255)" };
+  }
+  const spec = ROWS.filter((r) => r.label === label)[0];
+  if (spec && spec.sold.indexOf(number) >= 0) {
+    return { fill: C.sold.fill, stroke: C.sold.stroke, text: C.soldNumber };
+  }
+  if ((BESTSELLER[label] || []).indexOf(number) >= 0) {
+    return { fill: C.bestseller.fill, stroke: C.bestseller.stroke, text: C.number };
+  }
+  return { fill: C.available.fill, stroke: C.available.stroke, text: C.number };
+}
+
+/* ------------------------------------------------------------------ */
+/* Harness                                                             */
+/* ------------------------------------------------------------------ */
+
+const html = `<!doctype html><html><body>
+  <h1>Avengers: Doomsday (3D)(Telugu) - Telugu</h1>
+  <div class="venue-name">Capital Cinemas: Trendset Mall, Vijayawada | Thu, 17 December, 2026 | 11:10 AM</div>
+  <div class="showtimes">
+    <button class="time" type="button">11:10 AM</button>
+    <button class="time" type="button">02:45 PM</button>
+  </div>
+  <div class="seat-map-wrap"><canvas id="map" width="1200" height="900"></canvas></div>
+  <canvas id="minimap" width="150" height="110"></canvas>
+  <div class="legend"><span>Available</span><span>Sold</span><span>Selected</span></div>
+</body></html>`;
+
+const dom = new JSDOM(html, {
+  runScripts: "outside-only",
+  pretendToBeVisual: true,
+  url: "https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217",
+});
+const win = dom.window;
+const Ctx = installCanvas(win);
+win.getComputedStyle = () => ({
+  backgroundColor: "rgb(250,250,250)",
+  color: "rgb(40,40,40)",
+  overflowY: "visible",
+  overflowX: "visible",
+  borderTopColor: "rgba(0,0,0,0)",
+  opacity: "1",
+  pointerEvents: "auto",
+});
+
+/* The row-label rail, in the DOM, as the real page has it. The canvas rows are
+   matched against these by vertical centre. */
+const railY = {};
+{
+  const rail = win.document.createElement("div");
+  rail.className = "row-label-rail";
+  win.document.body.appendChild(rail);
+  let y = 30;
+  ROWS.forEach((spec, i) => {
+    if (TIERS.some((t) => t.at === i)) y += TIER_H;
+    if (spec.aisle) {
+      y += ROW_LABEL_H;
+      return;
+    }
+    const el = win.document.createElement("span");
+    el.className = "row-label";
+    el.textContent = spec.label;
+    // Page coordinates: the canvas is drawn at top 100, left 40 and scaled
+    // 1200/900, so a rail aligned with it lands at the same page y.
+    const pageY = 100 + (y + SEAT / 2) / (1200 / 900);
+    el.getBoundingClientRect = () => ({
+      top: pageY - SEAT / 2,
+      left: 0,
+      width: 18,
+      height: SEAT,
+      right: 18,
+      bottom: pageY + SEAT / 2,
+    });
+    rail.appendChild(el);
+    railY[spec.label] = y + SEAT / 2;
+    y += ROW_LABEL_H + 4;
+  });
+}
+
+/* Load the hook in the page world, then paint. */
+win.eval(read("bmsCanvasHook.js"));
+
+const main = makeCanvas(win, Ctx, { width: 1200, height: 900, cssWidth: 900, cssHeight: 675, top: 100, left: 40 });
+// The original canvas in the markup also exists; give it a layout box.
+win.document.getElementById("map").getBoundingClientRect = () => ({ top: 0, left: 0, width: 0, height: 0, right: 0, bottom: 0 });
+const layout = paintRoom(main.ctx, { width: 1200, height: 900 });
+
+/* The minimap: a small grey preview with no numbers at all. */
+const minimap = makeCanvas(win, Ctx, { width: 150, height: 110, cssWidth: 150, cssHeight: 110, top: 200, left: 1000 });
+minimap.ctx.clearRect(0, 0, 150, 110);
+minimap.ctx.fillStyle = "rgb(230,230,230)";
+minimap.ctx.fillRect(0, 0, 150, 110);
+for (let i = 0; i < 8; i++) {
+  minimap.ctx.fillStyle = "rgb(180,180,180)";
+  minimap.ctx.beginPath();
+  minimap.ctx.rect(10 + i * 14, 40, 10, 10);
+  minimap.ctx.fill();
+}
+
+/* Load the parser and the metadata helpers, then capture and parse. */
+win.eval(read("metadata.js"));
+win.eval(read("bmsParser.js"));
+
+const captured = win.__CineViewBmsHook.capture();
+const res = win.__CineViewBmsParser.parse({ captured });
+
+console.log("\nthe capture itself");
+check("the hook recorded both canvases", captured.canvases.length === 2, captured.canvases.length);
+check("the main canvas carries seat numbers", captured.canvases[0].texts.filter((t) => t.kind === "seat").length > 200,
+  captured.canvases[0].texts.filter((t) => t.kind === "seat").length);
+check("the minimap carries none",
+  captured.canvases[1].texts.filter((t) => t.kind === "seat").length === 0);
+check("the full-canvas background was not recorded as a shape",
+  captured.canvases[0].rects.every((r) => !(r.w >= 1200 && r.h >= 900)));
+check("rounded seat boxes were recorded with their fill",
+  captured.canvases[0].rects.some((r) => r.fill && r.fill[3] === 1 && Math.abs(r.w - SEAT) < 2));
+
+const primary = win.__CineViewBmsParser.choosePrimaryCanvas(captured);
+check("the largest canvas with seat numbers is the map", primary && primary.canvas.index === 0,
+  primary && primary.canvas.index);
+
+console.log("\ncanvas path: the room");
+check("a payload comes back", !!(res && res.payload), res && res.reason);
+if (res && res.payload) {
+  const rows = res.payload.rows;
+  const labels = rows.map((r) => r.rowLabel);
+  const byLabel = new Map(rows.map((r) => [r.rowLabel, r]));
+  const counts = rows.map((r) => r.seats.length);
+
+  check("274 seats, with no spacer counted", res.summary.seats === 274, res.summary.seats);
+  check("12 rows", res.summary.rows === 12, res.summary.rows);
+  check("labels are the printed ones, front row first",
+    JSON.stringify(labels) === JSON.stringify(["AA", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "Z"]),
+    labels);
+  check("per row counts are 23 x 6, 22 x 2, 25 x 3, then Z's 17",
+    JSON.stringify(counts) === JSON.stringify([23, 23, 23, 23, 23, 23, 22, 22, 25, 25, 25, 17]),
+    counts);
+  check("AA is rowIndex 0", byLabel.get("AA").rowIndex === 0);
+  check("Z is the last row", byLabel.get("Z").rowIndex === 11, byLabel.get("Z").rowIndex);
+
+  const nums = (l) => byLabel.get(l).seats.map((s) => Number(s.label));
+  check("AA is numbered 1 to 23", nums("AA")[0] === 1 && nums("AA")[22] === 23, nums("AA"));
+  check("Z is numbered 1 to 17", nums("Z").length === 17 && nums("Z")[16] === 17, nums("Z"));
+
+  console.log("\ncanvas path: statuses from the box colours");
+  const status = (label, number) =>
+    byLabel.get(label).seats.filter((s) => Number(s.label) === number)[0].status;
+  check("a white box with a green hairline is available", status("A", 9) === "available", status("A", 9));
+  check("an amber Bestseller is available", status("G", 9) === "available", status("G", 9));
+  check("a solid green box is selected", status("AA", 1) === "selected", status("AA", 1));
+  check("a solid light grey box is booked", status("J", 3) === "booked", status("J", 3));
+  check("a booked seat keeps its number", byLabel.get("J").seats.filter((s) => s.status === "booked").length === 2,
+    byLabel.get("J").seats.filter((s) => s.status === "booked").length);
+
+  const booked = rows.reduce((n, r) => n + r.seats.filter((s) => s.status === "booked").length, 0);
+  const selected = rows.reduce((n, r) => n + r.seats.filter((s) => s.status === "selected").length, 0);
+  check("6 seats are sold", booked === 6, booked);
+  check("2 seats are selected", selected === 2, selected);
+  check("nothing is unavailable without a reason",
+    rows.every((r) => r.seats.every((s) => ["available", "booked", "selected", "locked"].indexOf(s.status) >= 0)));
+
+  console.log("\ncanvas path: columns and aisles");
+  const cols = (l) => byLabel.get(l).seats.map((s) => s.colIndex);
+  check("J's columns are 0-5, 8-21, 24-28",
+    JSON.stringify(cols("J")) === JSON.stringify([0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 24, 25, 26, 27, 28]),
+    cols("J"));
+  check("G starts past its 3 cell wing",
+    JSON.stringify(cols("G")) === JSON.stringify([3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 24, 25, 26, 27, 28]),
+    cols("G"));
+  check("AA's right block reaches column 29",
+    JSON.stringify(cols("AA")) === JSON.stringify([3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 24, 25, 26, 27, 28, 29]),
+    cols("AA"));
+  check("both aisles are two columns wide", cols("J")[6] - cols("J")[5] === 3 && cols("J")[20] - cols("J")[19] === 3);
+  check("Z is a single unbroken block", cols("Z").every((c, i) => c === i), cols("Z"));
+
+  const withAisle = rows.filter((r) => r.hasCrossAisleBefore).map((r) => r.rowLabel);
+  check("one cross aisle, reported on F", JSON.stringify(withAisle) === JSON.stringify(["F"]), withAisle);
+
+  console.log("\ncanvas path: tiers and orientation");
+  check("the gold tier is priced from the header",
+    res.payload.tiers.some((t) => t.price === 330 && /GOLD/.test(t.name)), res.payload.tiers);
+  check("the executive tier is priced from the header",
+    res.payload.tiers.some((t) => t.price === 212 && /EXECUTIVE/.test(t.name)), res.payload.tiers);
+  check("Z is in the gold tier", /GOLD/.test(byLabel.get("Z").tierName), byLabel.get("Z").tierName);
+  check("E is in the executive tier", /EXECUTIVE/.test(byLabel.get("E").tierName), byLabel.get("E").tierName);
+  check("the screen is at the bottom", res.payload.screenPosition === "bottom");
+
+  console.log("\ncanvas path: click targets");
+  const action = res.seatActions["AA-4"];
+  check("a canvas seat carries a page point", action && action.kind === "canvas", action);
+  if (action) {
+    // The stub places the canvas at left 40, top 100, scaled 1200/900.
+    check("the point is inside the canvas box",
+      action.x >= 40 && action.x <= 40 + 900 && action.y >= 100 && action.y <= 100 + 675,
+      [action.x, action.y]);
+    const col = Math.round((action.x - 40 - (GUTTER / (1200 / 900))) / (PITCH / (1200 / 900)));
+    check("the point lands in the right column", col >= 3, col);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* DOM path                                                            */
+/* ------------------------------------------------------------------ */
+
+console.log("\nDOM path: the same room as elements");
+{
+  const html2 = `<!doctype html><html><body>
+    <header class="bms-header">
+      <h1>Avengers: Doomsday (3D)(Telugu) - Telugu</h1>
+      <div class="venue">
+        <span>Capital Cinemas: Trendset Mall, Vijayawada</span><span>| Thu, 17 December, 2026</span><span>| 11:10 AM</span>
+      </div>
+      <button class="login">Login</button>
+      <span class="tickets">2 Tickets</span>
+    </header>
+    <div class="showtimes">
+      <button class="time" type="button"><span>11:10 AM</span><span>SC 1 Christie 4K</span></button>
+      <button class="time active" type="button"><span>11:10 AM</span><span>SC 3 Christie 4K</span></button>
+    </div>
+    <div class="seat-legend"><span class="available">Available</span><span class="sold">Sold</span></div>
+    <div class="seat-layout">
+      <div class="row-label-rail"><span class="row-label">D</span><span class="row-label">C</span><span class="row-label">B</span><span class="row-label">A</span></div>
+      <div class="seat-row"><div class="seat">1</div><div class="seat">2</div><div class="seat">3</div><div class="seat">4</div><div class="seat">5</div><div class="seat">6</div><div class="seat">7</div><div class="seat">8</div></div>
+      <div class="seat-row"><div class="seat">1</div><div class="seat">2</div><div class="seat">3</div><div class="seat">4</div><div class="seat">5</div><div class="seat">6</div><div class="seat">7</div><div class="seat">8</div></div>
+      <div class="seat-row"><div class="seat">1</div><div class="seat">2</div><div class="seat sold">3</div><div class="seat">4</div><div class="seat">5</div><div class="seat">6</div><div class="seat">7</div><div class="seat">8</div></div>
+      <div class="seat-row"><div class="seat">1</div><div class="seat selected">2</div><div class="seat">3</div><div class="seat">4</div><div class="seat">5</div><div class="seat">6</div><div class="seat">7</div><div class="seat">8</div></div>
+    </div>
+    <button class="fab-minimap">minimap</button>
+  </body></html>`;
+
+  const dom2 = new JSDOM(html2, {
+    runScripts: "outside-only",
+    pretendToBeVisual: true,
+    url: "https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217",
+  });
+  const w2 = dom2.window;
+  installCanvas(w2);
+
+  /* Layout from class, so the parser sees real geometry. */
+  w2.Element.prototype.getBoundingClientRect = function () {
+    const cls = typeof this.className === "string" ? this.className : "";
+    if (/\brow-label\b/.test(cls)) {
+      // The rail is aligned with its own row.
+      const rail = this.parentElement;
+      const row = rail && rail.parentElement ? Array.from(rail.parentElement.querySelectorAll(".seat-row")).indexOf(this) : -1;
+      const idx = Array.from(rail.children).indexOf(this);
+      const y = 100 + idx * 30;
+      void row;
+      return { top: y, left: 0, width: 18, height: 22, right: 18, bottom: y + 22 };
+    }
+    if (/\bseat\b/.test(cls) && !/seat-row|seat-layout|seat-legend/.test(cls)) {
+      const rowEl = this.closest(".seat-row");
+      const rows = Array.from(this.closest(".seat-layout").querySelectorAll(".seat-row"));
+      const r = rows.indexOf(rowEl);
+      const c = Array.from(rowEl.children).indexOf(this);
+      const x = 40 + c * 26;
+      const y = 100 + r * 30;
+      return { top: y, left: x, width: 22, height: 22, right: x + 22, bottom: y + 22 };
+    }
+    const el = this;
+    if (/time/.test(cls)) {
+      // The second pill is the chosen one, and the test wants it to be found by
+      // its amber fill rather than by its class alone.
+      const isActive = /\bactive\b/.test(cls);
+      return { top: 60, left: isActive ? 200 : 100, width: 90, height: 30, right: 0, bottom: 90 };
+    }
+    void el;
+    return { top: 0, left: 0, width: 0, height: 0, right: 0, bottom: 0 };
+  };
+
+  w2.getComputedStyle = (el) => {
+    const cls = typeof el.className === "string" ? el.className : "";
+    let bg = "rgba(0, 0, 0, 0)";
+    let color = "rgb(40, 40, 40)";
+    let border = "rgba(0, 0, 0, 0)";
+    if (/\bactive\b/.test(cls) && /time/.test(cls)) bg = "rgb(241, 196, 15)";
+    if (/\bselected\b/.test(cls)) { bg = "rgb(52, 168, 83)"; color = "rgb(255, 255, 255)"; border = "rgb(52, 168, 83)"; }
+    else if (/\bsold\b/.test(cls)) { bg = "rgb(205, 205, 205)"; border = "rgb(205, 205, 205)"; }
+    else if (/(^|\s)seat(\s|$)/.test(cls)) { bg = "rgb(255, 255, 255)"; border = "rgb(30, 150, 90)"; }
+    return {
+      backgroundColor: bg,
+      color: color,
+      borderTopColor: border,
+      borderTopWidth: "1px",
+      borderTopStyle: "solid",
+      opacity: "1",
+      pointerEvents: "auto",
+      overflowY: "visible",
+      overflowX: "visible",
+    };
+  };
+
+  w2.eval(read("metadata.js"));
+  w2.eval(read("bmsParser.js"));
+  const domRes = w2.__CineViewBmsParser.parse({ captured: null });
+
+  check("the DOM path returns a payload", !!(domRes && domRes.payload), domRes && domRes.reason);
+  if (domRes && domRes.payload) {
+    check("it reads the DOM, not the canvas", domRes.source === "dom", domRes.source);
+    check("32 seat elements became 32 seats", domRes.summary.seats === 32, domRes.summary.seats);
+    check("the legend chips were not counted", domRes.summary.seats === 32);
+    check("the minimap button was not counted", domRes.summary.seats === 32);
+
+    const rows = domRes.payload.rows;
+    check("four rows, front row first",
+      JSON.stringify(rows.map((r) => r.rowLabel)) === JSON.stringify(["A", "B", "C", "D"]),
+      rows.map((r) => r.rowLabel));
+    check("A is rowIndex 0", rows[0].rowIndex === 0);
+
+    const statusOf = (row, n) =>
+      rows.filter((r) => r.rowLabel === row)[0].seats.filter((s) => Number(s.label) === n)[0].status;
+    check("the sold DOM seat is booked", statusOf("B", 3) === "booked", statusOf("B", 3));
+    check("the green DOM seat is selected", statusOf("A", 2) === "selected", statusOf("A", 2));
+    check("a plain DOM seat is available", statusOf("A", 1) === "available", statusOf("A", 1));
+
+    /* Metadata, which is where the real bug was. */
+    check("the title drops the trailing language tag",
+      domRes.meta.movieTitle === "Avengers: Doomsday (3D)(Telugu)", domRes.meta.movieTitle);
+    check("the theatre is the text before the first pipe",
+      domRes.meta.theatreName === "Capital Cinemas: Trendset Mall, Vijayawada", domRes.meta.theatreName);
+    check("the login button is not in the theatre name",
+      !/login/i.test(domRes.meta.theatreName), domRes.meta.theatreName);
+    check("the screen comes from the amber pill, time removed",
+      domRes.meta.screenName === "SC 3 Christie 4K", domRes.meta.screenName);
+    check("the cache token is the short screen name",
+      domRes.meta.screenKey === "SC 3", domRes.meta.screenKey);
+    check("the showtime is kept separately",
+      domRes.meta.showTime === "11:10 AM", domRes.meta.showTime);
+    check("the payload carries the screen name",
+      domRes.payload.screenLabel === "SC 3 Christie 4K", domRes.payload.screenLabel);
+    check("the payload carries the site", domRes.payload.site === "bookmyshow");
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* The header bug itself                                               */
+/* ------------------------------------------------------------------ */
+
+console.log("\nmetadata: adjacent nodes must not weld together");
+{
+  const dom3 = new JSDOM(`<html><body>
+    <div class="sub"><span>17 Dec, 08:50 AM</span><span>SC 6 CHRISTIE 4K</span></div>
+    <div class="venue"><span>Capital Cinemas Trendset Mall, Vijayawada</span><button>Login</button></div>
+  </body></html>`, { runScripts: "outside-only" });
+  const w3 = dom3.window;
+  w3.eval(read("metadata.js"));
+  const M = w3.CineViewMeta;
+  const sub = M.textOf(w3.document.querySelector(".sub"));
+  check("leaf text is joined with a space", sub === "17 Dec, 08:50 AM SC 6 CHRISTIE 4K", sub);
+  check("no weld: the time does not run into the screen", !/AMSC/.test(sub), sub);
+  const venue = M.textOf(w3.document.querySelector(".venue"));
+  check("the login button text is separated, not glued",
+    venue === "Capital Cinemas Trendset Mall, Vijayawada Login", venue);
+  check("chrome stripping removes it",
+    M.stripChrome(venue) === "Capital Cinemas Trendset Mall, Vijayawada", M.stripChrome(venue));
+  check("no weld: the venue does not run into Login", !/VijayawadaLogin/.test(venue));
+  check("a time is removed from a pill",
+    M.screenLabel("08:50 AM SC 6 CHRISTIE 4K") === "SC 6 CHRISTIE 4K",
+    M.screenLabel("08:50 AM SC 6 CHRISTIE 4K"));
+  check("the screen token is the room only",
+    M.screenToken("08:50 AM SC 6 CHRISTIE 4K") === "SC 6",
+    M.screenToken("08:50 AM SC 6 CHRISTIE 4K"));
+  check("the token still works when the time was welded on",
+    M.screenToken("08:50 AMSC 6 CHRISTIE 4K") === "SC 6",
+    M.screenToken("08:50 AMSC 6 CHRISTIE 4K"));
+  check("the time is read, not invented",
+    M.timeIn("08:50 AM SC 6 CHRISTIE 4K") === "08:50 AM",
+    M.timeIn("08:50 AM SC 6 CHRISTIE 4K"));
+  check("a BMS subtitle keeps only the venue",
+    M.theatreFromBms("Capital Cinemas: Trendset Mall, Vijayawada | Thu, 17 December, 2026 | 11:10 AM") ===
+      "Capital Cinemas: Trendset Mall, Vijayawada",
+    M.theatreFromBms("Capital Cinemas: Trendset Mall, Vijayawada | Thu, 17 December, 2026 | 11:10 AM"));
+  check("a District subtitle keeps the venue after 'at'",
+    M.theatreFromAt("17 Dec, 11:10 AM at Capital Cinemas Trendset Mall, Vijayawada") ===
+      "Capital Cinemas Trendset Mall, Vijayawada",
+    M.theatreFromAt("17 Dec, 11:10 AM at Capital Cinemas Trendset Mall, Vijayawada"));
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

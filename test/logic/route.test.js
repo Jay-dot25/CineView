@@ -13,6 +13,8 @@ function check(name, cond, extra) {
 
 const CONTENT = fs.readFileSync(path.join(__dirname, "..", "..", "extension/content.js"), "utf8");
 const ROUTES = fs.readFileSync(path.join(__dirname, "..", "..", "extension/routes.js"), "utf8");
+const METADATA = fs.readFileSync(path.join(__dirname, "..", "..", "extension/metadata.js"), "utf8");
+const BMS = fs.readFileSync(path.join(__dirname, "..", "..", "extension/bmsParser.js"), "utf8");
 const PARSER = fs.readFileSync(path.join(__dirname, "..", "..", "extension/seatParser.js"), "utf8");
 
 /** A fake SPA: one page object, `navigate()` simulates a client-side route. */
@@ -42,7 +44,9 @@ async function makePage(url) {
   win.getComputedStyle = () => ({ backgroundColor: "rgb(240,236,230)", overflowY: "visible", overflowX: "visible" });
 
   win.eval(ROUTES);
+  win.eval(METADATA);
   win.eval(PARSER);
+  win.eval(BMS);
   win.eval(CONTENT);
   return win;
 }
@@ -231,6 +235,95 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       routes.reasonFor(new URL("https://www.district.in/movies/x")) === "district-listing");
     check("a local non-test page reports why",
       routes.reasonFor(new URL("http://localhost:3000/")) === "local-other");
+  }
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nBookMyShow: only the seat-layout route");
+  {
+    const yes = await makePage("https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217");
+    paintGrid(yes, 6, 8);
+    await wait(900);
+    check("the button appears on a BMS seat-layout page",
+      yes.document.querySelectorAll("#cineview-3d-launch").length === 1);
+    check("still nothing opened on load",
+      !yes.document.querySelector(".cineview-overlay.cineview-open"));
+    check("the site is detected as bookmyshow",
+      yes.__CineViewRoutes.currentSite() === "bookmyshow", yes.__CineViewRoutes.currentSite());
+  }
+  {
+    for (const url of [
+      "https://in.bookmyshow.com/",
+      "https://in.bookmyshow.com/movies/avengers-doomsday",
+      "https://in.bookmyshow.com/buytickets/avengers-doomsday/ET00526400/movie-vija-20261217",
+      "https://in.bookmyshow.com/cinemas/capital-cinemas-vijayawada/ET00526400",
+      "https://in.bookmyshow.com/movies/vija/seat-layout-tips",
+    ]) {
+      const win = await makePage(url);
+      paintGrid(win, 6, 8);
+      await wait(400);
+      check("no button on " + url.replace("https://in.bookmyshow.com", ""),
+        win.document.getElementById("cineview-3d-launch") === null);
+      check("  no overlay either", !win.document.querySelector(".cineview-overlay"));
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nBookMyShow: a canvas seat is clicked at its own point");
+  {
+    const win = await makePage("https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217");
+    const canvas = win.document.createElement("canvas");
+    canvas.width = 800;
+    canvas.height = 600;
+    canvas.getBoundingClientRect = () => ({ top: 100, left: 40, width: 800, height: 600, right: 840, bottom: 700 });
+    win.document.getElementById("main").appendChild(canvas);
+    await wait(300);
+
+    const seen = [];
+    canvas.addEventListener("click", (ev) => seen.push(["click", Math.round(ev.clientX), Math.round(ev.clientY)]));
+    canvas.addEventListener("pointerdown", (ev) => seen.push(["pointerdown", Math.round(ev.clientX), Math.round(ev.clientY)]));
+    canvas.addEventListener("mousedown", (ev) => seen.push(["mousedown", Math.round(ev.clientX), Math.round(ev.clientY)]));
+    canvas.addEventListener("mouseup", (ev) => seen.push(["mouseup", Math.round(ev.clientX), Math.round(ev.clientY)]));
+
+    win.__CineViewContent.clickCanvasAt(240, 320);
+    const names = seen.map((e) => e[0]);
+    check("the pointer sequence is dispatched in order",
+      names.join(",") === "pointerdown,mousedown,mouseup,click", names);
+    check("at the seat's own page point",
+      seen.every((e) => e[1] === 240 && e[2] === 320), seen);
+
+    // A canvas seat toggle must not need a DOM element: the action map says
+    // where to click, and the click is what selects the seat.
+    win.__CineViewContent.state.seatActions = { "AA-4": { kind: "canvas", x: 240, y: 320 } };
+    win.__CineViewContent.applyToggle({ seatId: "AA-4", selected: true });
+    await wait(30);
+    check("applyToggle re-clicks a canvas seat", seen.length >= 8, seen.length);
+  }
+
+  /* ---------------------------------------------------------------- */
+  console.log("\nroutes.js: both sites, one rule");
+  {
+    const routes = require(path.join(__dirname, "..", "..", "extension/routes.js"));
+    const yes = [
+      "https://in.bookmyshow.com/movies/vija/seat-layout/ET00526400/CCTL/1748/20261217",
+      "https://bookmyshow.com/movies/seat-layout/1",
+      "https://in.bookmyshow.com/seat-layout",
+      "https://in.bookmyshow.com/movies/x/seatlayout/9",
+    ];
+    const no = [
+      "https://in.bookmyshow.com/",
+      "https://in.bookmyshow.com/movies/avengers-doomsday",
+      "https://in.bookmyshow.com/buytickets/x/1/movie-vija-20261217",
+      "https://in.bookmyshow.com/cinemas/capital-cinemas-vijayawada/ET00526400",
+      "https://www.bookmyshow.com.evil.example/movies/seat-layout/1",
+    ];
+    for (const u of yes) check("accepted: " + u, routes.isSupportedSeatLayoutUrl(new URL(u)) === true);
+    for (const u of no) check("rejected: " + u, routes.isSupportedSeatLayoutUrl(new URL(u)) === false);
+    check("a BMS listing page reports why",
+      routes.reasonFor(new URL("https://in.bookmyshow.com/movies/x")) === "bookmyshow-listing");
+    check("the site is named for the parser",
+      routes.siteOf(new URL("https://in.bookmyshow.com/movies/x/seat-layout/1")) === "bookmyshow");
+    check("District is still District",
+      routes.siteOf(new URL("https://www.district.in/movies/seat-layout/1")) === "district");
   }
 
   console.log(`\n${pass} passed, ${fail} failed`);

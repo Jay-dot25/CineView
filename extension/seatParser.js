@@ -1244,146 +1244,119 @@
     return "";
   }
 
-  /**
-   * Normalise a screen label to just its room token.
-   *
-   * District prints `SC 3 CHRISTIE 4K` in one place and truncates it to
-   * `SC 3 CHRISTI...` in the showtime pill. Both are the same room, and the
-   * cache key has to agree, so the label kept for keying is the `SC n` token.
-   */
-  function screenToken(text) {
-    if (!text) return "";
-    var m = String(text).match(/\b(SC|AUDI|AUDI\s*AUD|SCREEN)\s*[-:#]?\s*(\d{1,2})\b/i);
-    if (m) return (m[1].toUpperCase() === "AUDI" ? "AUDI" : m[1].toUpperCase()) + " " + m[2];
-    return String(text).replace(/\s+/g, " ").trim();
+  /** Metadata helpers. The text handling lives in metadata.js, shared by both
+      site parsers, so the concatenation bug cannot come back in one of them. */
+  var META = window.CineViewMeta || null;
+
+  function metaText(el) {
+    if (!el) return "";
+    if (META) return META.textOf(el);
+    return textOfEl(el).replace(/\s+/g, " ");
+  }
+
+  function metaStripChrome(text) {
+    return META ? META.stripChrome(text) : String(text || "").trim();
   }
 
   /**
-   * The theatre name, taken from District's header subtitle.
+   * The page header, read as leaves.
    *
-   *   "17 Dec, 11:10 AM at Capital Cinemas Trendset Mall, Vijayawada"
-   *      gives  "Capital Cinemas Trendset Mall, Vijayawada"
-   *
-   * Falling back to the hostname is what produced `district.in` as a theatre
-   * name, which then collided every venue into one cache entry.
+   * District's header is not one text node: the date, the time, the venue and
+   * the navbar's `Login` button are siblings, and `textContent` welds them into
+   * `"08:50 AMSC 6 CHRISTIE 4K"` and `"Capital Cinemas Trendset Mall,
+   * VijayawadaLogin"`. Reading each leaf and joining with a space fixes the
+   * weld; stripping the chrome words removes what should not have been read at
+   * all.
    */
-  function theatreFromText(text) {
-    if (!text) return "";
-    var t = String(text).replace(/\s+/g, " ").trim();
-    var m = t.match(/\bat\s+(.+?)(?:\s*[|\u00b7]|$)/i);
-    var name = m ? m[1].trim() : "";
-    // A date-time prefix with no "at" still leaves a usable tail after the
-    // last comma-separated time; but without "at" we cannot tell the venue
-    // apart from the film, so require it.
-    name = name.replace(/[,\s]+$/, "");
-    if (!name || name.length < 3) return "";
-    if (/^(the\s+)?(cinema|theatre|theater|venue)$/i.test(name)) return "";
-    return name;
+  function headerSubtitle() {
+    var candidates = toArray(
+      document.querySelectorAll(
+        "[data-testid='theatre-name'], [class*='venue' i], [class*='theatre' i], [class*='cinema' i], [class*='sub' i], [class*='detail' i], h1 + *, h2 + *"
+      )
+    );
+    for (var i = 0; i < candidates.length && i < 400; i++) {
+      var el = candidates[i];
+      if (el.children && el.children.length > 6) continue;
+      var t = metaStripChrome(metaText(el));
+      if (!t || t.length > 160) continue;
+      // The venue line is the one with a time or a date and an "at".
+      if (!/\bat\s+\S/i.test(t)) continue;
+      if (!/\d{1,2}[:.]\d{2}|\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/i.test(t)) continue;
+      return t;
+    }
+    return "";
   }
 
-  /** Text of the showtime pill the user has actually selected. */
-  function activePillText(root) {
+  /** The active showtime pill's text, chrome and separators removed. */
+  function activePillText() {
     var selectors = [
       "[aria-selected='true']",
       "[aria-current='true']",
       "[data-active='true']",
-      "[data-selected='true']",
-      "[class*='active' i]",
-      "[class*='selected' i]"
+      "[class*='showtime' i] [class*='active' i]",
+      "[class*='time' i][class*='active' i]"
     ];
-    var best = "";
     for (var i = 0; i < selectors.length; i++) {
-      var els = toArray(root.querySelectorAll(selectors[i]));
+      var els = toArray(document.querySelectorAll(selectors[i]));
       for (var j = 0; j < els.length; j++) {
         var el = els[j];
-        // Only pills: small text, few children.
         if (el.children && el.children.length > 4) continue;
-        var t = textOfEl(el).replace(/\s+/g, " ");
-        if (!t || t.length > 80) continue;
-        if (/\bSC\s*\d|\bAUDI/i.test(t)) return t;
-        if (!best && /\d{1,2}:\d{2}/.test(t)) best = t;
+        var t = metaStripChrome(metaText(el));
+        if (!t || t.length > 90) continue;
+        if (/\bSC\s*\d|\bAUDI|\d{1,2}:\d{2}/i.test(t)) return t;
       }
     }
-    return best;
-  }
-
-  /** First text in the page that names a screen and a time together. */
-  function screenFromHeader() {
-    var m = (document.body ? textOfEl(document.body) : "").match(
-      /\b(SC|AUDI|SCREEN)\s*[-:#]?\s*(\d{1,2})(?:\s+[A-Z][A-Z0-9]{2,}[A-Z0-9]*)?/i
-    );
-    if (!m) return "";
-    return (m[1].toUpperCase() === "AUDI" ? "AUDI" : m[1].toUpperCase()) + " " + m[2];
+    return "";
   }
 
   function meta() {
-    var title =
-      firstText([
-        "[data-testid='movie-title']",
-        "[class*='movieTitle']",
-        "[class*='movie-title']",
-        "h1",
-        "h2"
-      ]) || (document.title || "").split("|")[0].trim();
-
-    // District prints one subtitle line: "17 Dec, 11:10 AM at <venue>".
-    var subtitle = "";
-    var candidates = toArray(
-      document.querySelectorAll(
-        "h1 + *, h2 + *, [class*='sub' i], [class*='detail' i], [class*='info' i], [class*='venue' i], [class*='theatre' i], p, span, div"
+    var title = metaStripChrome(
+      metaText(
+        document.querySelector(
+          "[data-testid='movie-title'], [class*='movieTitle' i], [class*='movie-title' i], h1, h2"
+        )
       )
     );
-    for (var i = 0; i < candidates.length && i < 4000; i++) {
-      var el = candidates[i];
-      if (el.children && el.children.length > 3) continue;
-      var t = textOfEl(el).replace(/\s+/g, " ");
-      if (!t || t.length > 140) continue;
-      if (!/\bat\s+[A-Z]/i.test(t)) continue;
-      if (!/\d{1,2}:\d{2}|\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/i.test(t)) continue;
-      subtitle = t;
-      break;
+    if (!title) title = (document.title || "").split("|")[0].trim();
+
+    var subtitle = headerSubtitle();
+    var theatre = (META ? META.theatreFromAt(subtitle) : "") || "";
+    if (!theatre) {
+      theatre = metaStripChrome(
+        metaText(
+          document.querySelector(
+            "[data-testid='theatre-name'], [class*='theatreName' i], [class*='theatre-name' i], [class*='cinemaName' i], [class*='venueName' i]"
+          )
+        )
+      );
     }
 
-    var theatre =
-      theatreFromText(subtitle) ||
-      firstText([
-        "[data-testid='theatre-name']",
-        "[class*='theatreName']",
-        "[class*='theatre-name']",
-        "[class*='cinemaName']",
-        "[class*='venueName']"
-      ]);
+    /* A District pill reads "08:50 AM SC 6 CHRISTIE 4K" or, when the page has
+       welded the nodes, "08:50 AMSC 6 CHRISTIE 4K". The time is taken off
+       first, then the screen label is what remains, and the cache token is the
+       short "SC 6" form. */
+    var pill = activePillText();
+    var showTime = META ? META.timeIn(subtitle || pill) : "";
+    var screenName = META ? META.screenLabel(pill) : pill;
+    // When the weld already happened, the label still starts with the number
+    // of the room; the token regex finds it inside the run of text.
+    var screenKey = META ? META.screenToken(pill) : screenName;
+    if (!screenKey && screenName) screenKey = screenName;
 
-    var dateTime = "";
-    if (subtitle) {
-      var dt = subtitle.split(/\bat\s+/i)[0];
-      dateTime = dt.replace(/[,\s]+$/, "");
-    }
-    if (!dateTime) {
-      dateTime = firstText([
-        "[data-testid='show-time']",
-        "[class*='showTime']",
-        "[class*='show-time']",
-        "[class*='dateTime']"
-      ]);
-    }
-
-    var pill = activePillText(document) || screenFromHeader();
-    var screen = screenToken(pill);
+    var dateTime = subtitle ? subtitle.split(/\bat\s+/i)[0].replace(/[,\s]+$/, "") : "";
 
     var parts = [];
     if (subtitle) parts.push(subtitle);
-    else {
-      if (dateTime) parts.push(dateTime);
-      if (theatre) parts.push("at " + theatre);
-    }
+    else if (theatre) parts.push("at " + theatre);
     if (!parts.length) parts.push(location.hostname.replace(/^www\./, ""));
 
     return {
       movieTitle: title || "Seat map",
       theatreInfo: parts.join(" "),
       theatre: theatre || "",
-      screen: screen || "",
+      screen: screenKey || "",
+      screenLabel: screenName || "",
+      showTime: showTime || (META ? META.timeIn(dateTime) : ""),
       screenRaw: pill || ""
     };
   }
@@ -1656,8 +1629,10 @@
         screenName: info.screen || info.movieTitle,
         sourceUrl: location.href,
         theatreName: info.theatre,
-        screenLabel: info.screen,
+        screenLabel: info.screenLabel || info.screen,
+        screenKey: info.screen,
         screenText: info.screenRaw,
+        showTime: info.showTime || "",
         tiers: Array.from(tierMap.values()),
         rows: outRows
       },
