@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { treadsFromLayout, walkwaysFromLayout } from "@/utils/gridScene";
+import { scaledScreen } from "@/config/theatreGeometry";
 import { useBookingStore } from "@/store/useBookingStore";
 
 /**
@@ -24,9 +25,12 @@ import { useBookingStore } from "@/store/useBookingStore";
 export default function CinemaEnvironment() {
   const screening = useBookingStore((s) => s.screening);
   const mode = useBookingStore((s) => s.cameraMode);
+  const screenScale = useBookingStore((s) => s.screenScale);
 
   const layout = screening?.layout;
   const grid = screening?.grid;
+  // The screen as the user has it sized: bounce light and masking follow it.
+  const screen = layout ? scaledScreen(layout, screenScale) : null;
 
   const treads = useMemo(
     () => (layout ? treadsFromLayout(layout) : []),
@@ -37,7 +41,7 @@ export default function CinemaEnvironment() {
     [layout]
   );
 
-  if (!layout || !grid) return null;
+  if (!layout || !grid || !screen) return null;
 
   const halfW = layout.width / 2;
   const ceiling = layout.ceilingHeight;
@@ -77,16 +81,18 @@ export default function CinemaEnvironment() {
   return (
     <group>
       {/* ---------------------------------------------------------------- */}
-      {/* Global fill                                                     */}
+      {/* Global fill — dark-cinema levels                                 */}
       {/* ---------------------------------------------------------------- */}
+      {/* House lights are *down*: near-black, dark-blue tinted, and never
+          above 0.06. The screen is the light in this room. */}
       <ambientLight
-        intensity={surveyMode ? 0.34 : 0.2}
-        color={surveyMode ? "#a3b4c9" : "#8fa6c8"}
+        intensity={surveyMode ? 0.06 : 0.04}
+        color={surveyMode ? "#0e1522" : "#0a101a"}
       />
       <hemisphereLight
-        intensity={surveyMode ? 0.3 : 0.18}
-        color="#b9cdf0"
-        groundColor={surveyMode ? "#16181d" : "#0a0c11"}
+        intensity={surveyMode ? 0.06 : 0.04}
+        color="#121a2a"
+        groundColor="#07080b"
       />
 
       {/* Warm architectural fill. Two broad, low-intensity sources over the
@@ -97,14 +103,14 @@ export default function CinemaEnvironment() {
           <pointLight
             position={[0, ceiling * 0.82, layout.zMin + layout.depth * 0.32]}
             color="#ffd9ab"
-            intensity={2.4}
+            intensity={0.45}
             distance={layout.depth * 1.1}
             decay={2}
           />
           <pointLight
             position={[0, ceiling * 0.82, layout.zMin + layout.depth * 0.72]}
             color="#ffd2a0"
-            intensity={2.1}
+            intensity={0.4}
             distance={layout.depth * 1.1}
             decay={2}
           />
@@ -115,7 +121,7 @@ export default function CinemaEnvironment() {
               key={`wash-${side}`}
               position={[side * (halfW - 0.6), ceiling * 0.5, layout.centerZ]}
               color="#e9c49a"
-              intensity={1.6}
+              intensity={0.35}
               distance={layout.depth * 0.8}
               decay={2}
             />
@@ -124,19 +130,22 @@ export default function CinemaEnvironment() {
       )}
 
       {/* ---------------------------------------------------------------- */}
-      {/* Screen bounce, dominant light source                            */}
+      {/* Screen bounce — the primary light source                         */}
       {/* ---------------------------------------------------------------- */}
+      {/* Distance-attenuated spill from the picture itself: it reaches the
+          front rows and the ceiling gently and falls off naturally, which
+          is what makes a dark hall feel lit by the film. */}
       <rectAreaLight
-        position={[0, layout.screenCenter.y, layout.screenZ + 0.45]}
-        width={layout.screenWidth}
-        height={layout.screenHeight}
-        intensity={4.4}
+        position={[0, screen.center.y, layout.screenZ + 0.45]}
+        width={screen.width}
+        height={screen.height}
+        intensity={4.0}
         color="#cfe6ff"
       />
       <pointLight
-        position={[0, layout.screenCenter.y + 0.5, layout.screenZ + 4.5]}
-        intensity={9}
-        distance={layout.width * 1.5}
+        position={[0, screen.center.y + 0.5, layout.screenZ + 4.5]}
+        intensity={6.5}
+        distance={layout.width * 1.6}
         decay={2}
         color="#9ec5ee"
       />
@@ -150,7 +159,7 @@ export default function CinemaEnvironment() {
         receiveShadow
       >
         <planeGeometry args={[layout.width + 1.2, layout.depth + 1.2]} />
-        <meshStandardMaterial color="#101319" roughness={1} />
+        <meshStandardMaterial color="#101319" roughness={1} envMapIntensity={0.08} />
       </mesh>
 
       {/* ---------------------------------------------------------------- */}
@@ -196,8 +205,8 @@ export default function CinemaEnvironment() {
         </mesh>
       ))}
 
-      {/* Aisle step lights: a small emissive disc at the front edge of every
-          walkway strip, and only a handful of real point lights. */}
+      {/* Aisle step lights: a small warm recessed disc at the front edge of
+          every walkway strip — a whisper of amber, never a runway light. */}
       {walkways
         .filter((w) => w.width > 0.5)
         .map((w) => (
@@ -208,10 +217,10 @@ export default function CinemaEnvironment() {
           >
             <circleGeometry args={[0.045, 10]} />
             <meshStandardMaterial
-              color="#f6c177"
-              emissive="#f3a94c"
-              emissiveIntensity={1.8}
-              roughness={0.4}
+              color="#8a6a44"
+              emissive="#c98f4a"
+              emissiveIntensity={0.5}
+              roughness={0.7}
               toneMapped={false}
             />
           </mesh>
@@ -222,8 +231,8 @@ export default function CinemaEnvironment() {
           key={`pl-${i}`}
           position={[a.x, 0.5, a.z]}
           color="#f0a95a"
-          intensity={1.4}
-          distance={6}
+          intensity={0.4}
+          distance={5}
           decay={2}
         />
       ))}
@@ -239,7 +248,7 @@ export default function CinemaEnvironment() {
               receiveShadow
             >
               <boxGeometry args={[0.5, ceiling, layout.depth]} />
-              <meshStandardMaterial color="#0d0f14" roughness={0.94} />
+              <meshStandardMaterial color="#0d0f14" roughness={0.94} envMapIntensity={0.08} />
             </mesh>
 
             {panels
@@ -275,9 +284,10 @@ export default function CinemaEnvironment() {
                   >
                     <planeGeometry args={[0.055, 0.34]} />
                     <meshStandardMaterial
-                      color="#ffd8a3"
-                      emissive="#ffbe6b"
-                      emissiveIntensity={surveyMode ? 2.5 : 2.0}
+                      color="#c9a074"
+                      emissive="#e8a860"
+                      emissiveIntensity={surveyMode ? 0.7 : 0.5}
+                      roughness={0.8}
                       toneMapped={false}
                     />
                   </mesh>
@@ -285,8 +295,8 @@ export default function CinemaEnvironment() {
                     <pointLight
                       position={[side * -0.3, -0.05, 0]}
                       color="#ffc07a"
-                      intensity={surveyMode ? 2.0 : 1.4}
-                      distance={surveyMode ? 6.4 : 4.8}
+                      intensity={surveyMode ? 0.5 : 0.35}
+                      distance={surveyMode ? 5.4 : 4.2}
                       decay={2}
                     />
                   )}
@@ -301,14 +311,15 @@ export default function CinemaEnvironment() {
       {/* ---------------------------------------------------------------- */}
       <mesh position={[0, ceiling / 2, layout.zMax]} receiveShadow>
         <boxGeometry args={[layout.width + 1.6, ceiling, 0.5]} />
-        <meshStandardMaterial color="#0c0e13" roughness={0.95} />
+        <meshStandardMaterial color="#0c0e13" roughness={0.95} envMapIntensity={0.08} />
       </mesh>
       <mesh position={[0, ceiling * 0.84, layout.zMax - 0.3]}>
         <planeGeometry args={[layout.width * 0.78, 0.1]} />
         <meshStandardMaterial
-          color="#f4b96e"
-          emissive="#e8a45a"
-          emissiveIntensity={0.85}
+          color="#5e4a33"
+          emissive="#8a6a44"
+          emissiveIntensity={0.3}
+          roughness={0.9}
           toneMapped={false}
         />
       </mesh>
@@ -323,20 +334,20 @@ export default function CinemaEnvironment() {
             position={[0, ceiling, layout.centerZ]}
           >
             <planeGeometry args={[layout.width + 1.6, layout.depth]} />
-            <meshStandardMaterial color="#0a0c10" roughness={0.7} side={2} />
+            <meshStandardMaterial color="#0a0c10" roughness={0.7} side={2} envMapIntensity={0.08} />
           </mesh>
           <pointLight
             position={[0, ceiling - 0.6, layout.zMin + layout.depth * 0.3]}
             color="#c8dcff"
-            intensity={1.3}
-            distance={15}
+            intensity={0.3}
+            distance={13}
             decay={2}
           />
           <pointLight
             position={[0, ceiling - 0.6, layout.zMin + layout.depth * 0.75]}
             color="#c8dcff"
-            intensity={1.0}
-            distance={15}
+            intensity={0.24}
+            distance={13}
             decay={2}
           />
         </>
@@ -347,17 +358,26 @@ export default function CinemaEnvironment() {
       {/* ---------------------------------------------------------------- */}
       <mesh position={[0, ceiling / 2, layout.screenZ - 1.1]} receiveShadow>
         <boxGeometry args={[layout.width + 1.6, ceiling, 0.5]} />
-        <meshStandardMaterial color="#080a0f" roughness={0.96} />
+        <meshStandardMaterial color="#080a0f" roughness={0.96} envMapIntensity={0.08} />
       </mesh>
+      {/* Stage masking: dark matte acoustic velvet under the screen — the
+          old glowing yellow bar is gone. Only a whisper of the picture's
+          light catches the top edge of the stage. */}
       <mesh
         position={[0, layout.screenBottom - 0.3, layout.screenZ + 0.1]}
       >
-        <boxGeometry args={[layout.screenWidth + 2, 0.1, 0.45]} />
+        <boxGeometry args={[screen.width + 2, 0.1, 0.45]} />
+        <meshStandardMaterial color="#0b0c10" roughness={0.98} metalness={0} />
+      </mesh>
+      <mesh
+        position={[0, layout.screenBottom - 0.245, layout.screenZ + 0.12]}
+      >
+        <boxGeometry args={[screen.width + 1.7, 0.014, 0.4]} />
         <meshStandardMaterial
-          color="#e7a765"
-          emissive="#f0b070"
-          emissiveIntensity={1.05}
-          toneMapped={false}
+          color="#16202c"
+          emissive="#8fb7e8"
+          emissiveIntensity={0.12}
+          roughness={0.92}
         />
       </mesh>
     </group>

@@ -1171,7 +1171,19 @@
     if (action && action.kind === "konva") {
       var seatId = action.seatId || msg.domKey || msg.seatId;
       requestSeatClick(seatId, function (reply) {
-        if (!reply || reply.ok !== true) return;
+        var clicked = !!(reply && reply.ok === true);
+        // The hook prefers a direct Konva Group event. If even that was
+        // unavailable and this action happens to carry a page point, click
+        // the canvas there instead — then re-read either way, so a failed,
+        // rate-limited or capped toggle still refreshes what the viewer
+        // shows rather than leaving it stale.
+        if (
+          !clicked &&
+          typeof action.x === "number" &&
+          typeof action.y === "number"
+        ) {
+          clickCanvasAt(action.x, action.y, action.canvasIdx);
+        }
         setTimeout(function () {
           parseFull(function (full) {
             if (!full) return;
@@ -1308,6 +1320,10 @@
       payload: payload,
       summary: fresh.summary,
       layoutSource: "live",
+      /* This bundle is a status refresh of the screen already loaded, never
+         a new map: the embed must preserve the user's selection, focus and
+         camera across it. */
+      rescan: true,
       seatActions: state.seatActions || null,
       site: "bookmyshow",
     };

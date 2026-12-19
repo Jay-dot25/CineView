@@ -7,7 +7,7 @@ import ViewerShell from "@/components/viewer/ViewerShell";
 import { Canvas3DSkeleton, EmbedSkeleton } from "@/components/ui/skeletons";
 import { RefreshIcon } from "@/components/ui/icons";
 import { useBookingStore } from "@/store/useBookingStore";
-import { screeningFromPayload } from "@/embed/embedScreening";
+import { screeningFromPayload, screenIdentity } from "@/embed/embedScreening";
 import {
   isLoadLayoutMessage,
   MSG_ACK,
@@ -61,6 +61,24 @@ export default function EmbedApp() {
 
   // Seats we last told the host about, so we can diff into add/remove events.
   const lastSent = useRef<Set<string>>(new Set());
+  /** Identity of the screen currently loaded (null until the first layout). */
+  const screenKeyRef = useRef<string | null>(null);
+  /**
+   * The seat we most recently asked the host to select. When the click-back
+   * re-read comes back and that seat is *not* selected there, BookMyShow did
+   * not confirm (rate limit, ticket cap, a failed click under the overlay):
+   * the user keeps their Seat View and gets a quiet nudge instead of the
+   * camera yanking back to Aerial.
+   */
+  const pendingConfirmRef = useRef<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // The nudge is non-blocking and brief; it must not become furniture.
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5200);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   const apply = useCallback(
     (
@@ -77,11 +95,38 @@ export default function EmbedApp() {
         setPayload(next);
         setFromCache(opts.cached === true);
         setRescanned(opts.rescan === true);
-        // A fresh layout clears the selection; a re-scan of the same screen
-        // keeps whatever the user already picked and only refreshes statuses.
+
+        /* Same screen as what is already loaded ⇒ this message is a status
+           refresh (the click-back re-read, a Re-scan, a cached resend), and a
+           refresh preserves the selection, focus and camera. Only a genuinely
+           different hall starts over. */
+        const key = screenIdentity(next);
+        const sameScreen = screenKeyRef.current === key;
+        const firstLoad = screenKeyRef.current === null;
+        screenKeyRef.current = key;
         loadScreeningObject(built, {
-          preserveSelection: opts.rescan === true || opts.cached === true,
+          preserveSelection:
+            opts.rescan === true || opts.cached === true || sameScreen,
         });
+
+        // Did BookMyShow confirm the seat we asked it to select?
+        if (!firstLoad && sameScreen && pendingConfirmRef.current) {
+          const pending = pendingConfirmRef.current;
+          let confirmed = false;
+          for (const row of next.rows) {
+            for (const s of row.seats) {
+              if (s.id === pending && s.status === "selected") {
+                confirmed = true;
+                break;
+              }
+            }
+            if (confirmed) break;
+          }
+          pendingConfirmRef.current = null;
+          if (!confirmed) {
+            setToast("Previewing in 3D — select on BookMyShow if needed");
+          }
+        }
       } catch (e) {
         setError(
           e instanceof Error
@@ -182,6 +227,12 @@ export default function EmbedApp() {
       if (window.top && window.top !== window.parent) {
         window.top.postMessage(msg, "*");
       }
+      // Remember what we asked for, so the next refresh can tell whether
+      // BookMyShow actually confirmed it.
+      if (selected) pendingConfirmRef.current = seatId;
+      else if (pendingConfirmRef.current === seatId) {
+        pendingConfirmRef.current = null;
+      }
     };
 
     for (const id of now) if (!prev.has(id)) post(id, true);
@@ -210,6 +261,16 @@ export default function EmbedApp() {
   }, []);
 
   const layout = screening?.layout ?? null;
+
+  /* The BMS theatre line arrives as `Venue | Date | Time`. The venue is the
+     subtitle; the schedule suffix belongs to the header, not glued onto the
+     name. */
+  const subtitle = useMemo(() => {
+    const info = payload?.theatreInfo ?? "";
+    if (!info) return undefined;
+    const cut = info.indexOf("|");
+    return (cut >= 0 ? info.slice(0, cut) : info).trim() || undefined;
+  }, [payload?.theatreInfo]);
 
   const meta = useMemo(() => {
     if (!screening) return null;
@@ -243,7 +304,7 @@ export default function EmbedApp() {
     <div className="h-screen w-screen overflow-hidden">
       <ViewerShell
         title={payload?.movieTitle ?? "Live seat map"}
-        subtitle={payload?.theatreInfo}
+        subtitle={subtitle}
         meta={meta}
         layout={layout}
         selectedIds={selectedIds}
@@ -269,7 +330,10 @@ export default function EmbedApp() {
               <span className="hidden sm:inline">Re-scan</span>
             </button>
             {payload?.screenName && (
-              <span className="hidden max-w-[140px] truncate font-mono text-[9px] uppercase tracking-[0.1em] text-slate-500 lg:inline">
+              <span
+                className="hidden max-w-[140px] truncate border border-ink-600 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-slate-300 lg:inline"
+                title={`Screen: ${payload.screenName}`}
+              >
                 {payload.screenName}
               </span>
             )}
@@ -280,6 +344,19 @@ export default function EmbedApp() {
           <SceneCanvas />
         </div>
         <HUD />
+        {/* Non-blocking nudge when the page did not confirm the pick: the
+            preview stays, the camera stays, only the expectation shifts. */}
+        {toast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute inset-x-0 top-14 z-30 flex justify-center px-3"
+          >
+            <span className="rounded-sm border border-ink-600 bg-ink-900/95 px-3 py-1.5 text-[11px] font-medium text-slate-200 shadow-overlay">
+              {toast}
+            </span>
+          </div>
+        )}
       </ViewerShell>
     </div>
   );

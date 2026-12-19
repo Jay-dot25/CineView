@@ -44,8 +44,9 @@ interface Props {
           dimmer surface with a faint cross; a selected seat is crimson. */
 const STATE = {
   light: {
+    // A crisp emerald hairline matches how BookMyShow marks a free seat.
     available:
-      "border-paper-400 bg-paper-50 text-slate-800 hover:border-crimson-500 hover:bg-crimson-50",
+      "border-emerald-600 bg-paper-50 text-slate-800 hover:border-crimson-500 hover:bg-crimson-50",
     selected: "border-crimson-600 bg-crimson-500 text-paper-50",
     locked: "border-warn bg-warn/20 text-warn cursor-not-allowed",
     booked:
@@ -53,11 +54,13 @@ const STATE = {
   },
   dark: {
     available:
-      "border-ink-500 bg-ink-700 text-paper-100 hover:border-crimson-400 hover:bg-ink-600",
-    selected: "border-crimson-400 bg-crimson-600 text-paper-50",
+      "border-emerald-600/80 bg-ink-700 text-paper-100 hover:border-emerald-500 hover:bg-ink-600",
+    // Bright coral-red, unmistakable against both the free and taken tiles.
+    selected: "border-crimson-400 bg-crimson-500 text-paper-50",
     locked: "border-warn/70 bg-warn/25 text-warn cursor-not-allowed",
+    // Clearly muted: darker fill than an available seat, dimmed glyph.
     booked:
-      "border-ink-700 bg-ink-900 text-slate-600 cursor-not-allowed",
+      "border-ink-800 bg-ink-950 text-slate-700 cursor-not-allowed",
   },
 } as const;
 
@@ -97,6 +100,17 @@ export default function SeatMatrix({
     return m;
   }, [layout.seats]);
 
+  /* The screen sits at the front-row end of the house, so the front row
+     renders at the top of the panel, directly under the screen bar — the
+     same orientation BookMyShow prints. Grids are authored the way a
+     booking page lists them (back row first), so reverse on the way out
+     unless the grid declares itself front-to-back. */
+  const displayRows = useMemo(
+    () =>
+      grid.rowOrder === "frontToBack" ? grid.rows : [...grid.rows].reverse(),
+    [grid]
+  );
+
   const cols = Math.max(1, usedCols.max - usedCols.min + 1);
   /* The two-digit clip: with `overflow-hidden` on a 21px tile the tens digit of
      "20" was cut off and the cell read as "0". The floor is now 26px wide and
@@ -126,7 +140,7 @@ export default function SeatMatrix({
         className="mx-auto flex min-w-max flex-col items-stretch py-1"
         style={{ gap: gap + 1 }}
       >
-        {grid.rows.map((entry, entryIndex) => {
+        {displayRows.map((entry, entryIndex) => {
           if (entry.kind === "aisle") {
             return (
               <div
@@ -235,14 +249,24 @@ export default function SeatMatrix({
  * A flat trapezoid in two tones with a mono caption. No gradient mesh, no
  * glow: the shape alone reads as a cinema screen.
  */
-export function ScreenBar({ label }: { label: string }) {
+export function ScreenBar({
+  label,
+  tone = "light",
+}: {
+  label: string;
+  tone?: "light" | "dark";
+}) {
   return (
     <div className="mx-auto w-full max-w-md px-4">
       <svg viewBox="0 0 400 26" className="w-full" aria-hidden>
         <path d="M10 22 Q 200 2 390 22 L 390 16 Q 200 -4 10 16 Z" fill="#C8C4B8" />
         <path d="M10 16 Q 200 -4 390 16" stroke="#AE4B45" strokeWidth="1.5" fill="none" />
       </svg>
-      <p className="mt-1 text-center font-mono text-[9px] font-medium uppercase tracking-[0.3em] text-slate-500">
+      <p
+        className={`mt-1 text-center font-mono text-[9px] font-medium uppercase tracking-[0.3em] ${
+          tone === "dark" ? "text-slate-300" : "text-slate-500"
+        }`}
+      >
         {label}
       </p>
     </div>

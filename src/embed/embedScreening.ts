@@ -68,3 +68,22 @@ function extractTime(info: string): string | null {
   const m = info.match(/\b\d{1,2}:\d{2}\s?(?:AM|PM)\b/i);
   return m ? m[0].toUpperCase() : null;
 }
+
+/**
+ * Identity of the *screen* a payload describes: movie, full theatre line
+ * (which carries the date and showtime) and screen name.
+ *
+ * Two `CINEVIEW_LOAD_LAYOUT` messages with the same identity are two reads of
+ * the map already on screen — a status refresh that must preserve the user's
+ * selection, focus and camera — while a different identity is a different hall
+ * and may legitimately start over. Pure, so the contract is testable without
+ * mounting the embed.
+ */
+export function screenIdentity(payload: EmbedLayoutPayload): string {
+  return [
+    payload.movieTitle ?? "",
+    payload.theatreInfo ?? "",
+    payload.screenName ?? "",
+    payload.sourceUrl ?? "",
+  ].join("\u0000");
+}

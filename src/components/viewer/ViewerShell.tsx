@@ -1,6 +1,13 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import SeatMatrix, { ScreenBar } from "@/components/booking/SeatMatrix";
 import type { GridLayout } from "@/types";
 import {
@@ -26,6 +33,12 @@ import {
  * The 2D matrix is a real, interactive twin of the hall: clicking a seat there
  * toggles the same seat in 3D, so neither view is a picture of the other.
  */
+
+/* The draggable 2D/3D split: default ~300px, drag from 220px to 55vw,
+   double-click (or Home) to reset, width remembered across sessions. */
+const PANEL_WIDTH_KEY = "cineview.viewer.panelWidth";
+const PANEL_MIN = 220;
+const PANEL_DEFAULT = 300;
 
 interface Props {
   title: string;
@@ -58,6 +71,75 @@ export default function ViewerShell({
   const [collapsed, setCollapsed] = useState(false);
   const [mobilePane, setMobilePane] = useState<"map" | "view">("view");
 
+  /* ---------------- split-pane width ---------------- */
+  const [panelWidth, setPanelWidth] = useState(PANEL_DEFAULT);
+  const [dragging, setDragging] = useState(false);
+  const rowRef = useRef<HTMLDivElement>(null);
+
+  const clampWidth = (v: number) => {
+    const max =
+      typeof window !== "undefined"
+        ? Math.max(PANEL_MIN, Math.round(window.innerWidth * 0.55))
+        : 9999;
+    return Math.max(PANEL_MIN, Math.min(max, Math.round(v)));
+  };
+
+  const updateWidth = (v: number) => {
+    const w = clampWidth(v);
+    setPanelWidth(w);
+    try {
+      localStorage.setItem(PANEL_WIDTH_KEY, String(w));
+    } catch {
+      /* private mode: the width still applies for this session */
+    }
+  };
+
+  // Rehydrate the remembered width after mount (localStorage is client-only).
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(PANEL_WIDTH_KEY);
+      if (raw == null) return;
+      const v = Number(raw);
+      if (Number.isFinite(v)) setPanelWidth(clampWidth(v));
+    } catch {
+      /* ignore */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const onDividerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setDragging(true);
+  };
+
+  const onDividerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragging || !rowRef.current) return;
+    const left = rowRef.current.getBoundingClientRect().left;
+    updateWidth(e.clientX - left);
+  };
+
+  const onDividerUp = () => {
+    if (!dragging) return;
+    setDragging(false);
+  };
+
+  const onDividerKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 48 : 16;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      updateWidth(panelWidth - step);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      updateWidth(panelWidth + step);
+    } else if (e.key === "Home" || e.key === "Enter") {
+      e.preventDefault();
+      updateWidth(PANEL_DEFAULT);
+      setCollapsed(false);
+    }
+  };
+
   // The 2D tab is meaningless before a layout exists.
   const hasMap = !!layout && layout.seats.length > 0;
   const effectiveMobile = hasMap ? mobilePane : "view";
@@ -88,13 +170,14 @@ export default function ViewerShell({
       </header>
 
       {/* -------------------------------- body -------------------------------- */}
-      <div className="relative flex min-h-0 flex-1">
+      <div ref={rowRef} className="relative flex min-h-0 flex-1">
         {/* Desktop 2D panel */}
         {hasMap && (
           <aside
+            style={collapsed ? undefined : { width: panelWidth }}
             className={`hidden shrink-0 flex-col border-r border-ink-700 bg-ink-900 transition-[width] duration-150 md:flex ${
-              collapsed ? "w-11" : "w-[320px]"
-            }`}
+              collapsed ? "w-11" : ""
+            } ${dragging ? "duration-0" : ""}`}
           >
             {collapsed ? (
               <button
@@ -124,6 +207,10 @@ export default function ViewerShell({
                   </button>
                 </div>
 
+                <div className="shrink-0 border-b border-ink-700 px-2 py-2">
+                  <ScreenBar label={screenLabel} tone="dark" />
+                </div>
+
                 <div className="min-h-0 flex-1 overflow-auto px-1 py-3 scrollbar-thin">
                   <SeatMatrix
                     layout={layout}
@@ -143,11 +230,46 @@ export default function ViewerShell({
           </aside>
         )}
 
-        {/* 3D canvas + HUD */}
+        {/* Desktop split-pane divider: drag, double-click to reset, arrow
+            keys to nudge. Hidden while the panel is collapsed (there is no
+            width to adjust) and below md (the panel is a sheet there). */}
+        {hasMap && !collapsed && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize the 2D seat map"
+            aria-valuemin={PANEL_MIN}
+            aria-valuemax={
+              typeof window !== "undefined"
+                ? Math.max(PANEL_MIN, Math.round(window.innerWidth * 0.55))
+                : 9999
+            }
+            aria-valuenow={panelWidth}
+            tabIndex={0}
+            onPointerDown={onDividerDown}
+            onPointerMove={onDividerMove}
+            onPointerUp={onDividerUp}
+            onPointerCancel={onDividerUp}
+            onDoubleClick={() => {
+              updateWidth(PANEL_DEFAULT);
+              setCollapsed(false);
+            }}
+            onKeyDown={onDividerKey}
+            title="Drag to resize · double-click to reset"
+            className={`hidden w-1.5 shrink-0 cursor-col-resize transition-colors duration-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-crimson-400 md:block ${
+              dragging
+                ? "bg-crimson-500 duration-0"
+                : "bg-ink-700 hover:bg-crimson-500"
+            }`}
+          />
+        )}
+
+        {/* 3D canvas + HUD. While the divider is being dragged the wrapper
+            stands down so the WebGL canvas cannot swallow the pointer. */}
         <div
           className={`relative min-w-0 flex-1 ${
             effectiveMobile === "map" ? "max-md:hidden" : ""
-          }`}
+          } ${dragging ? "pointer-events-none" : ""}`}
         >
           {/* On a phone the HUD floats over the canvas. A spacer keeps the top
               of the auditorium clear of it without moving the canvas, so the
@@ -249,12 +371,12 @@ function Legend({ tone }: { tone: "light" | "dark" }) {
   const items =
     tone === "dark"
       ? [
-          { label: "Available", cls: "border-ink-500 bg-ink-700" },
-          { label: "Selected", cls: "border-crimson-400 bg-crimson-600" },
-          { label: "Occupied", cls: "border-ink-700 bg-ink-900" },
+          { label: "Available", cls: "border-emerald-600 bg-ink-700" },
+          { label: "Selected", cls: "border-crimson-400 bg-crimson-500" },
+          { label: "Occupied", cls: "border-ink-800 bg-ink-950" },
         ]
       : [
-          { label: "Available", cls: "border-paper-400 bg-paper-50" },
+          { label: "Available", cls: "border-emerald-600 bg-paper-50" },
           { label: "Selected", cls: "border-crimson-600 bg-crimson-500" },
           { label: "Occupied", cls: "border-paper-400/70 bg-paper-300" },
         ];
@@ -263,7 +385,11 @@ function Legend({ tone }: { tone: "light" | "dark" }) {
       {items.map((it) => (
         <li key={it.label} className="flex items-center gap-1.5">
           <span className={`h-3 w-3 rounded-sm border ${it.cls}`} />
-          <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-slate-500">
+          <span
+            className={`font-mono text-[9px] uppercase tracking-[0.1em] ${
+              tone === "dark" ? "text-slate-300" : "text-slate-700"
+            }`}
+          >
             {it.label}
           </span>
         </li>

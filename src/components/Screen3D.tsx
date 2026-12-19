@@ -90,15 +90,19 @@ export default function Screen3D() {
   const [videoReady, setVideoReady] = useState(false);
 
   const layout = useBookingStore((s) => s.screening?.layout ?? null);
+  const screenScale = useBookingStore((s) => s.screenScale);
   const movieId = useBookingStore((s) => s.screening?.showtime.movieId);
   const SCREEN = layout
     ? {
-        width: layout.screenWidth,
-        height: layout.screenHeight,
+        width: layout.screenWidth * screenScale,
+        height: layout.screenHeight * screenScale,
         z: layout.screenZ,
       }
     : null;
-  const SCREEN_CENTER = { y: layout?.screenCenter.y ?? 4 };
+  // The screen grows upward from the fixed stage line as it is resized.
+  const SCREEN_CENTER = {
+    y: layout ? layout.screenBottom + (layout.screenHeight * screenScale) / 2 : 4,
+  };
   const playing = useBookingStore((s) => s.trailerPlaying);
   const muted = useBookingStore((s) => s.trailerMuted);
   const lightRef = useRef<THREE.PointLight>(null);

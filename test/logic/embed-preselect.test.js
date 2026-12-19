@@ -268,16 +268,38 @@ if (compiled) {
     check("the camera stays in Seat View with one seat left", after.cameraMode === "firstPerson", after.cameraMode);
   }
 
-  console.log("\nzero picks still opens in Aerial");
+  console.log("\na zero-picks refresh of the same screen keeps the user's seats");
   {
+    /* The click-back bug, replayed: the re-read of the same showtime arrives
+       with zero confirmed seats from the host page. It must not wipe what
+       the user holds, nor eject an active Seat View back to Aerial. */
     const bare = JSON.parse(JSON.stringify(payload));
     bare.rows.forEach((r) =>
       r.seats.forEach((s) => {
         s.status = "available";
       })
     );
-    const built = screeningFromPayload(bare);
-    useBookingStore.getState().loadScreeningObject(built);
+    useBookingStore.getState().loadScreeningObject(screeningFromPayload(bare));
+    const state = useBookingStore.getState();
+    check("the user's seat survives a refresh that confirms nothing", state.selectedSeatIds.length === 1 && state.selectedSeatIds[0] === "M-7", state.selectedSeatIds);
+    check("and the camera stays in Seat View", state.cameraMode === "firstPerson", state.cameraMode);
+    check("with the seat still focused", state.focusedSeatId === "M-7", state.focusedSeatId);
+  }
+
+  console.log("\nzero picks still opens in Aerial (a first look at a new map)");
+  {
+    /* Nothing of the user's left to carry, and a genuinely different
+       showtime: this map may start over from Aerial. */
+    useBookingStore.getState().clearSelection();
+    const other = cinepolisPayload();
+    other.theatreInfo = "19 Dec, 09:40 PM at Cinepolis PVP Square Mall, Vijayawada";
+    other.sourceUrl = "https://bookmyshow.com/book-ticket/cinepolis-pvp/other-show";
+    other.rows.forEach((r) =>
+      r.seats.forEach((s) => {
+        s.status = "available";
+      })
+    );
+    useBookingStore.getState().loadScreeningObject(screeningFromPayload(other));
     const state = useBookingStore.getState();
     check("an empty page selection loads an empty store selection", state.selectedSeatIds.length === 0, state.selectedSeatIds);
     check("and the camera is Aerial", state.cameraMode === "aerial", state.cameraMode);
