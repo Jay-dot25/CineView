@@ -3,42 +3,165 @@
 import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { useTheatreStore } from "@/store/useTheatreStore";
-import { SCREEN_CENTER } from "@/config/theatreConfig";
+import { useBookingStore } from "@/store/useBookingStore";
 import { eyePosition } from "@/utils/seatScoring";
+import type { GridLayout } from "@/types";
 
+const DEG = 180 / Math.PI;
 const clamp = (v: number, lo: number, hi: number) =>
   Math.max(lo, Math.min(hi, v));
 
-// Aerial: stays INSIDE the room (below the ceiling, in front of the back wall).
-const AERIAL = { theta: 0, phi: 0.9, radius: 15 };
-const AERIAL_TARGET = new THREE.Vector3(0, 3, -2);
-// Side: sits outside the +X wall (which is hidden in side mode) for a clean cross-section.
-const SIDE = { theta: Math.PI / 2, phi: 1.05, radius: 18 };
-const SIDE_TARGET = new THREE.Vector3(0, 4, -2);
+const AERIAL = { theta: 0, phi: 0.9 };
+const SIDE = { theta: Math.PI / 2, phi: 1.05 };
+
+interface Framing {
+  look: THREE.Vector3;
+  aerialRadius: number;
+  sideRadius: number;
+  fitPoints: THREE.Vector3[];
+}
+
+/**
+ * Framing derived from the resolved grid. The house is centred on its
+ * *occupied* columns, so an asymmetric auditorium still gets a balanced
+ * establishing shot; the radii are clamped inside the shell.
+ */
+function frameFor(layout: GridLayout): Framing {
+  const seatSlots = layout.slots.filter((s) => s.entry.kind === "row");
+  const first = seatSlots[0];
+  const last = seatSlots[seatSlots.length - 1];
+  const firstZ = first?.z ?? layout.zMin;
+  const lastZ = last?.z ?? layout.zMax;
+  const lastY = last?.y ?? 0;
+  const midZ = (firstZ + lastZ) / 2;
+  const look = new THREE.Vector3(0, Math.max(1.4, lastY * 0.42), midZ);
+
+  const maxUp = layout.ceilingHeight - 1.0 - look.y;
+  const maxBack = layout.zMax - 1.0 - midZ;
+  const aerialRadius = clamp(
+    Math.min(
+      maxUp / Math.max(0.2, Math.cos(AERIAL.phi)),
+      maxBack / Math.max(0.2, Math.sin(AERIAL.phi))
+    ),
+    6,
+    20
+  );
+
+  const sideRadius = clamp(Math.max(10, layout.width * 0.82), 10, 24);
+
+  const halfW = layout.width / 2 - 0.8;
+  const fitPoints = [
+    new THREE.Vector3(-halfW, 0, firstZ),
+    new THREE.Vector3(halfW, 0, firstZ),
+    new THREE.Vector3(-halfW, lastY + 1.4, lastZ),
+    new THREE.Vector3(halfW, lastY + 1.4, lastZ),
+  ];
+
+  return { look, aerialRadius, sideRadius, fitPoints };
+}
+
+/** Smallest vertical FOV that keeps every fit point inside the frame. */
+function fitFov(
+  camera: THREE.Camera,
+  pos: THREE.Vector3,
+  target: THREE.Vector3,
+  points: THREE.Vector3[]
+): number {
+  const view = new THREE.Matrix4().lookAt(
+    pos,
+    target,
+    new THREE.Vector3(0, 1, 0)
+  );
+  const inv = view.clone().invert();
+  const aspect =
+    camera instanceof THREE.PerspectiveCamera ? camera.aspect || 1.6 : 1.6;
+  let tanHalf = 0;
+  const p = new THREE.Vector3();
+  for (const pt of points) {
+    p.copy(pt).sub(pos).applyMatrix4(inv);
+    const depth = -p.z;
+    if (depth <= 0.001) continue;
+    tanHalf = Math.max(
+      tanHalf,
+      Math.abs(p.y) / depth,
+      Math.abs(p.x) / depth / aspect
+    );
+  }
+  return clamp(2 * Math.atan(tanHalf * 1.12) * DEG, 34, 74);
+}
 
 export default function CameraRig() {
   const { camera, gl } = useThree();
 
-  // Persistent orbit state, per non-FP mode.
   const aerial = useRef({ ...AERIAL });
   const side = useRef({ ...SIDE });
-  // First-person look-around offsets.
   const fp = useRef({ yaw: 0, pitch: 0 });
+  const lookAt = useRef(new THREE.Vector3(0, 3, 0));
 
-  const lookAt = useRef(new THREE.Vector3(0, 4, 0));
-  const fov = useRef(45);
+  const mode = useBookingStore((s) => s.cameraMode);
+  // Primitive id only: comparing seat *objects* would fire on every poll, since
+  // an inventory update re-creates the seat carrying the focused id.
+  const focusedSeatId = useBookingStore((s) => s.focusedSeatId);
+  const showtimeId = useBookingStore((s) => s.showtimeId);
+  const screenId = useBookingStore((s) => s.screening?.showtime.screenId ?? null);
+  const layout = useBookingStore((s) => s.screening?.layout ?? null);
 
-  // Reset look-around offsets whenever the camera mode or focused seat changes
-  // so stale offsets can't fight the transition between seats.
-  const mode = useTheatreStore((s) => s.cameraMode);
-  const focusedSeatId = useTheatreStore((s) => s.focusedSeatId);
+  const frame = useRef<Framing | null>(layout ? frameFor(layout) : null);
+
+  /**
+   * Reframe only when the *hall* changes, a different showtime or screen , 
+   * never when the seat inventory refreshes. Keyed on those primitives, not on
+   * the `layout` object, because a poll replaces that object's identity while
+   * the room itself is unchanged.
+   */
   useEffect(() => {
+    const current = useBookingStore.getState().screening?.layout ?? null;
+    if (!current) return;
+    const hall = current;
+    frame.current = frameFor(hall);
+    // Clean reset: snap straight into the new hall's establishing shot rather
+    // than gliding through the walls of the previous one.
+    aerial.current = { ...AERIAL };
+    side.current = { ...SIDE };
+    fp.current = { yaw: 0, pitch: 0 };
+    const f = frame.current;
+    const pos = new THREE.Vector3(
+      f.look.x + f.aerialRadius * Math.sin(AERIAL.phi) * Math.sin(AERIAL.theta),
+      f.look.y + f.aerialRadius * Math.cos(AERIAL.phi),
+      f.look.z + f.aerialRadius * Math.sin(AERIAL.phi) * Math.cos(AERIAL.theta)
+    );
+    camera.position.copy(pos);
+    lookAt.current.copy(f.look);
+    camera.lookAt(lookAt.current);
+    if (camera instanceof THREE.PerspectiveCamera) {
+      camera.fov = fitFov(camera, pos, f.look, f.fitPoints);
+      camera.updateProjectionMatrix();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showtimeId, screenId]);
+
+  /**
+   * Reset look-around offsets only when the *mode* changes or the user focuses
+   * a *different* seat. Compared against the previous primitive id, so a poll
+   * (or any re-render) can never re-centre the view mid-glance.
+   */
+  const lastFocus = useRef<string | null>(focusedSeatId);
+  useEffect(() => {
+    if (lastFocus.current === focusedSeatId) return;
+    lastFocus.current = focusedSeatId;
     fp.current.yaw = 0;
     fp.current.pitch = 0;
-  }, [mode, focusedSeatId]);
+  }, [focusedSeatId]);
 
-  // Pointer drag → orbit (aerial/side) or look-around (first person).
+  const lastMode = useRef(mode);
+  useEffect(() => {
+    if (lastMode.current === mode) return;
+    lastMode.current = mode;
+    fp.current.yaw = 0;
+    fp.current.pitch = 0;
+  }, [mode]);
+
+  // Pointer drag to orbit (aerial/side) or look-around (first person).
   useEffect(() => {
     const el = gl.domElement;
     let dragging = false;
@@ -59,7 +182,7 @@ export default function CameraRig() {
       const dy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
-      const m = useTheatreStore.getState().cameraMode;
+      const m = useBookingStore.getState().cameraMode;
       if (m === "firstPerson") {
         fp.current.yaw = clamp(fp.current.yaw - dx * 0.005, -1.1, 1.1);
         fp.current.pitch = clamp(fp.current.pitch - dy * 0.004, -0.6, 0.6);
@@ -69,8 +192,8 @@ export default function CameraRig() {
         o.phi = clamp(o.phi - dy * 0.004, 1.0, 1.25);
       } else {
         const o = aerial.current;
-        o.theta = clamp(o.theta - dx * 0.005, -1.2, 1.2);
-        o.phi = clamp(o.phi - dy * 0.004, 0.8, 1.0);
+        o.theta = clamp(o.theta - dx * 0.005, -1.1, 1.1);
+        o.phi = clamp(o.phi - dy * 0.004, 0.78, 1.02);
       }
     };
 
@@ -84,24 +207,16 @@ export default function CameraRig() {
     };
   }, [gl]);
 
-  const computeOrbit = (
-    target: THREE.Vector3,
-    o: { theta: number; phi: number; radius: number },
-    out: THREE.Vector3
-  ) => {
-    out.set(
-      target.x + o.radius * Math.sin(o.phi) * Math.sin(o.theta),
-      target.y + o.radius * Math.cos(o.phi),
-      target.z + o.radius * Math.sin(o.phi) * Math.cos(o.theta)
-    );
-  };
-
-  const targetPos = useRef(new THREE.Vector3(0, 12, 10));
-  const targetLook = useRef(new THREE.Vector3(0, 3, -2));
+  const targetPos = useRef(new THREE.Vector3(0, 10, 8));
+  const targetLook = useRef(new THREE.Vector3(0, 3, 0));
 
   useFrame((_, delta) => {
-    const state = useTheatreStore.getState();
-    const seats = state.seats;
+    const state = useBookingStore.getState();
+    const screening = state.screening;
+    const f = frame.current;
+    if (!screening || !f) return;
+
+    const seats = screening.seats;
     const m = state.cameraMode;
     const seat =
       seats.find((s) => s.id === state.focusedSeatId) ??
@@ -113,30 +228,44 @@ export default function CameraRig() {
     if (m === "firstPerson" && seat) {
       const eye = eyePosition(seat);
       targetPos.current.set(eye.x, eye.y, eye.z);
+      const c = screening.layout.screenCenter;
       const fwd = new THREE.Vector3(
-        SCREEN_CENTER.x - eye.x,
-        SCREEN_CENTER.y - eye.y,
-        SCREEN_CENTER.z - eye.z
+        c.x - eye.x,
+        c.y - eye.y,
+        c.z - eye.z
       ).normalize();
       const euler = new THREE.Euler(fp.current.pitch, fp.current.yaw, 0, "YXZ");
       fwd.applyEuler(euler);
       targetLook.current.copy(targetPos.current).add(fwd);
       targetFov = 62;
     } else if (m === "side") {
-      computeOrbit(SIDE_TARGET, side.current, targetPos.current);
-      targetLook.current.copy(SIDE_TARGET);
-      targetFov = 42;
+      targetPos.current.set(
+        f.look.x +
+          f.sideRadius * Math.sin(side.current.phi) * Math.sin(side.current.theta),
+        Math.min(
+          screening.layout.ceilingHeight - 0.9,
+          f.look.y + f.sideRadius * Math.cos(side.current.phi)
+        ),
+        f.look.z +
+          f.sideRadius * Math.sin(side.current.phi) * Math.cos(side.current.theta)
+      );
+      targetLook.current.copy(f.look);
+      targetFov = fitFov(camera, targetPos.current, f.look, f.fitPoints);
     } else {
-      // Aerial overview (default when no seat / not first-person).
-      computeOrbit(AERIAL_TARGET, aerial.current, targetPos.current);
-      targetLook.current.copy(AERIAL_TARGET);
-      targetFov = 45;
+      targetPos.current.set(
+        f.look.x +
+          f.aerialRadius * Math.sin(aerial.current.phi) * Math.sin(aerial.current.theta),
+        f.look.y + f.aerialRadius * Math.cos(aerial.current.phi),
+        f.look.z +
+          f.aerialRadius * Math.sin(aerial.current.phi) * Math.cos(aerial.current.theta)
+      );
+      targetLook.current.copy(f.look);
+      targetFov = fitFov(camera, targetPos.current, f.look, f.fitPoints);
     }
 
-    // Smoothly glide position, look target and FOV.
-    const kPos = Math.min(1, delta * 4);
+    const kPos = Math.min(1, delta * 4.2);
     const kLook = Math.min(1, delta * 8);
-    const kFov = Math.min(1, delta * 4);
+    const kFov = Math.min(1, delta * 4.2);
 
     camera.position.lerp(targetPos.current, kPos);
     lookAt.current.lerp(targetLook.current, kLook);

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Avengers: Doomsday: district seat fixture</title>
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0; padding: 28px 16px 120px;
+        background: #0f1115; color: #e6e8ee;
+        font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      h1 { font-size: 18px; margin: 0 0 2px; }
+      .sub { color: #8b93a3; font-size: 12px; margin-bottom: 18px; }
+      .seat-layout { display: grid; gap: 5px; justify-content: center; }
+      .tier-header {
+        margin-top: 12px; color: #9aa3b5; font-size: 10px;
+        letter-spacing: .18em; text-transform: uppercase; font-weight: 700;
+      }
+      .seat-row { display: flex; gap: 3px; }
+      .seat-row .spacer { width: 22px; }
+      .seat {
+        width: 22px; height: 22px; padding: 0; border: 0; border-radius: 3px 3px 2px 2px;
+        background: #2f6f4f; color: #d6ffe8; font: 600 8px/22px ui-sans-serif, sans-serif;
+        text-align: center; cursor: pointer;
+      }
+      .seat:hover { background: #3f9368; }
+      .seat.booked { background: #2a2d35; color: #565c6b; cursor: not-allowed; }
+      .seat.selected { background: #eb4d4b; color: #fff; }
+      .screen {
+        margin: 26px auto 0; width: min(560px, 90vw); height: 18px;
+        border-radius: 50% / 100% 100% 0 0; border-top: 3px solid #4a5262;
+        text-align: center; color: #6f7788; font-size: 10px; letter-spacing: .3em;
+        padding-top: 6px; text-transform: uppercase;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Avengers: Doomsday</h1>
+    <div class="sub">17 Dec, 08:10 AM · Capital Cinemas Trendset Mall, Vijayawada · SC 3 CHRISTIE 4K</div>
+    <div class="seat-layout" id="layout"></div>
+    <div class="screen">Screen this way</div>
+
+    <script>
+      // Back rows first, screen below: exactly how District prints a seat map.
+      const ROWS = [
+        { label: "Z", tier: "3D GOLD", price: 330, wing: 6, wingStart: 0 },
+        { label: "J", tier: "3D EXECUTIVE", price: 212, wing: 6, wingStart: 0 },
+        { label: "H", tier: "3D EXECUTIVE", price: 212, wing: 6, wingStart: 0 },
+        { label: "G", tier: "3D EXECUTIVE", price: 212, wing: 3, wingStart: 3 },
+        { label: "F", tier: "3D EXECUTIVE", price: 212, wing: 3, wingStart: 3 },
+        { label: "E", tier: "3D EXECUTIVE", price: 212, wing: 3, wingStart: 3, aisle: true },
+        { label: "D", tier: "3D EXECUTIVE", price: 212, wing: 3, wingStart: 3 },
+        { label: "C", tier: "3D EXECUTIVE", price: 212, wing: 3, wingStart: 3 },
+        { label: "B", tier: "3D EXECUTIVE", price: 212, wing: 3, wingStart: 3 },
+        { label: "A", tier: "3D EXECUTIVE", price: 212, wing: 3, wingStart: 3 },
+        { label: "AA", tier: "3D EXECUTIVE", price: 212, wing: 3, wingStart: 3 },
+      ];
+
+      const layout = document.getElementById("layout");
+      let lastName = null;
+      const picked = new Set();
+
+      ROWS.forEach((row, r) => {
+        if (row.tier !== lastName) {
+          const legend = document.createElement("div");
+          legend.className = "tier-header";
+          legend.textContent = row.tier + " : ₹" + row.price;
+          layout.appendChild(legend);
+          lastName = row.tier;
+        }
+
+        const el = document.createElement("div");
+        el.className = "seat-row";
+        el.setAttribute("data-row", row.label);
+
+        // left wing + aisle gap + 14-seat right block
+        const cols = [];
+        for (let c = 0; c < row.wing; c++) cols.push(row.wingStart + c);
+        for (let c = 0; c < 14; c++) cols.push(9 + c);
+
+        cols.forEach((col, i) => {
+          // Preserve visual gaps so colIndex reconstruction has real geometry.
+          const prev = i > 0 ? cols[i - 1] : col - 1;
+          for (let g = prev + 1; g < col; g++) {
+            const sp = document.createElement("span");
+            sp.className = "spacer";
+            el.appendChild(sp);
+          }
+          const seatNo = i + 1;
+          const b = document.createElement("button");
+          const booked = (r * 7 + i * 3) % 5 === 0;
+          b.className = "seat" + (booked ? " booked" : "");
+          b.disabled = booked;
+          b.textContent = seatNo;
+          b.setAttribute("data-seat-id", row.label + "-" + seatNo);
+          b.setAttribute("data-row", row.label);
+          b.setAttribute("data-price", String(row.price));
+          b.setAttribute("data-status", booked ? "booked" : "available");
+          b.setAttribute("aria-label", "Row " + row.label + " Seat " + seatNo + ", " + row.tier);
+          b.addEventListener("click", () => {
+            if (booked) return;
+            if (picked.has(b)) { picked.delete(b); b.classList.remove("selected"); }
+            else { picked.add(b); b.classList.add("selected"); }
+            window.__selected = [...picked].map(x => x.getAttribute("data-seat-id"));
+          });
+          el.appendChild(b);
+        });
+
+        layout.appendChild(el);
+      });
+    </script>
+  </body>
+</html>
