@@ -452,7 +452,15 @@ src/
     Seats3D.tsx                       sculpted chairs, seated audience, selection overlays
     CameraRig.tsx                     grid-framed Aerial / Side / Seat View
     HUD.tsx                           modes, quality card, recommender, trailer, checkout
-    BookingModal.tsx                  lock to confirm to ticket
+    BookingModal.tsx                lock to confirm to ticket
+bms-seat-mapper/
+  hook.js, content.js, …            the standalone BookMyShow seat-mapper
+                                    reference this project forked its canvas
+                                    extraction from — kept byte-for-byte
+                                    untouched as the upstream reference; the
+                                    maintained copy lives in extension/
+                                    (bmsMapperHook.js, bmsMapperEngine.js,
+                                    bmsParser.js). Do not edit this folder.
 ```
 
 ## Chrome extension

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "CineView 3D: seat maps in three dimensions",
   "short_name": "CineView 3D",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Adds one compact button to a live seat-layout page and opens that exact auditorium in 3D. Never opens anything by itself.",
   "permissions": [
     "storage",
@@ -42,6 +42,7 @@
         "https://bookmyshow.com/*"
       ],
       "js": [
+        "bmsMapperHook.js",
         "bmsCanvasHook.js"
       ],
       "run_at": "document_start",
@@ -61,6 +62,7 @@
         "routes.js",
         "metadata.js",
         "seatParser.js",
+        "bmsMapperEngine.js",
         "bmsParser.js",
         "layoutCache.js",
         "content.js"

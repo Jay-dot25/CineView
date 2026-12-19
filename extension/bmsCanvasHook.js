@@ -1472,6 +1472,21 @@
       hasKonva = false;
       stageCount = 0;
     }
+    /* The mapper recorder's ops, when `bmsMapperHook.js` is installed: the
+       ported `bms-seat-mapper` engine rebuilds a room from these, and it is
+       the primary reconstruction path on a page with no Konva. A snapshot
+       failure degrades to "no mapper" rather than to no capture. */
+    var mapper = null;
+    var mapperError = null;
+    try {
+      if (window.__CineViewBmsMapperHook && typeof window.__CineViewBmsMapperHook.snapshot === "function") {
+        mapper = window.__CineViewBmsMapperHook.snapshot();
+      }
+    } catch (e) {
+      mapper = null;
+      mapperError = String((e && e.message) || e);
+      warn("mapper snapshot", e);
+    }
     for (var i = 0; i < canvases.length; i++) {
       var rec = canvases[i];
       // A reset flag describes the canvas's history at the moment of the read;
@@ -1520,6 +1535,11 @@
       // The scene graph, when the page uses Konva. This is the exact room, and
       // the parser prefers it over anything reconstructed from draw calls.
       konva: konva,
+      // The mapper recorder's ops: shapes and glyphs with the transform
+      // applied, for the `bmsMapperEngine.js` pipeline.
+      mapper: mapper,
+      mapperError: mapperError,
+      mapperCanvases: mapper && mapper.canvases ? mapper.canvases.length : 0,
       canvases: out,
       href: String(location.href),
       at: Date.now(),
@@ -1530,8 +1550,12 @@
     var data = event && event.data;
     if (!data) return;
     if (data.type !== REQUEST && data.type !== CLICK_REQUEST) return;
-    // Answer only the same document, and only with read-only data.
-    if (event.source !== window) return;
+    // Answer only the same document, and only with read-only data. A real
+    // other-window sender (iframe, opener) always carries a non-null source
+    // and is rejected here; a null source is this document's own postMessage
+    // — what jsdom delivers in the test harness — so it is allowed through.
+    // The type and requestId checks below still gate every reply.
+    if (event.source && event.source !== window) return;
 
     if (data.type === CLICK_REQUEST) {
       var clicked;

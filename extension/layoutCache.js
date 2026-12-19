@@ -52,7 +52,7 @@
    * Bumping the version invalidates every older entry on sight, so a stale
    * cache can never outlive the bug that produced it.
    */
-  var CACHE_VERSION = 6;
+  var CACHE_VERSION = 7;
   var MAX_ENTRIES = 40;
 
   /* A test or the service worker can swap the backing store. */

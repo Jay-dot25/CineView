@@ -774,6 +774,213 @@
   }
 
   /* ------------------------------------------------------------------ */
+  /* 2b. Mapper engine path                                              */
+  /* ------------------------------------------------------------------ */
+
+  /**
+   * The mapper's status vocabulary onto the payload's.
+   *
+   * `bmsMapperEngine` reports `available | sold | selected | unknown`, the
+   * first three straight from the page's colours. `sold` is the payload's
+   * `booked`, and an unclassifiable colour becomes `available` — the same
+   * assumption the canvas path has always made when no colour spoke.
+   */
+  function mapperStatus(status) {
+    var s = String(status || "").toLowerCase();
+    if (s === "sold" || s === "booked") return "booked";
+    if (s === "selected") return "selected";
+    return "available";
+  }
+
+  /**
+   * Rows from the mapper engine's seats.
+   *
+   * The engine has already placed every seat: rows are bands of vertical
+   * centres, `colIndex` was computed against the room's own column pitch (so a
+   * vertical aisle survives as a run of missing indices and an asymmetric wing
+   * keeps its own columns), and `rowLabel` is the printed letter to the left of
+   * the room. This adapts that into the row shape `buildPayload` consumes from
+   * the Konva path, keeping the printed `label` exactly as the page drew it —
+   * a right-to-left hall still reads 20 … 1 left to right — and carrying the
+   * seat's ref so a 3D click can travel back to the exact box or element.
+   *
+   * Like `konvaRows`, nothing is dropped silently: an unexplained shortfall is
+   * how a full room becomes "no seats found".
+   */
+  function mapperRows(scan) {
+    var seats = (scan && scan.seats) || [];
+    var report = {
+      rows: [],
+      pitch: 0,
+      origin: 0,
+      extracted: seats.length,
+      used: 0,
+      dropped: { noRow: 0, noPosition: 0, noLabel: 0 },
+      sample: seats.length ? seats[0] : null,
+      engine: (scan && scan.source) || "",
+    };
+    if (!seats.length) {
+      report.dropReason = "the mapper found no seats";
+      return report;
+    }
+
+    var usable = [];
+    seats.forEach(function (seat) {
+      var label = String(seat.rowLabel === undefined || seat.rowLabel === null ? "" : seat.rowLabel).trim();
+      if (!label) {
+        report.dropped.noRow += 1;
+        return;
+      }
+      var x = finiteOr(seat.x, NaN);
+      var y = finiteOr(seat.y, NaN);
+      if (!isFinite(x) || !isFinite(y)) {
+        report.dropped.noPosition += 1;
+        return;
+      }
+      var number = String(seat.label === undefined || seat.label === null ? "" : seat.label).trim();
+      if (!number && !seat.accessible) {
+        report.dropped.noLabel += 1;
+        return;
+      }
+      var ref = seat.ref || null;
+      /* The engine names its column field `colIdx` (the reference mapper's
+         spelling); the payload's field is `colIndex`. This is the adaptation
+         point, and a missing or non-finite index becomes 0 rather than NaN —
+         but a real index is never overwritten. */
+      var colIdx = seat.colIdx !== undefined && seat.colIdx !== null ? seat.colIdx : seat.colIndex;
+      usable.push({
+        rowIdx: finiteOr(seat.rowIdx, NaN),
+        rowLabel: label,
+        label: number,
+        accessible: !!seat.accessible,
+        tier: String(seat.tier || ""),
+        status: mapperStatus(seat.status),
+        x: x,
+        y: y,
+        colIndex: Math.max(0, Math.round(finiteOr(colIdx, 0))),
+        source: scan && scan.source === "dom" ? "dom" : "canvas",
+        el: ref && ref.el ? ref.el : null,
+        canvasIdx: ref && ref.cv && isFinite(ref.cv.idx) ? ref.cv.idx : null,
+      });
+    });
+    report.used = usable.length;
+    if (!usable.length) {
+      report.dropReason = droppedText(report);
+      return report;
+    }
+
+    /* The engine's `rowIdx` is the band it grouped the seats into, so rows
+       arrive already named and already ordered by their own y. Two bands
+       cannot share an index: layout only separates bands further apart than
+       half a seat height and numbers them by the median row pitch. */
+    var groups = new Map();
+    usable.forEach(function (s) {
+      var key = isFinite(s.rowIdx) ? "#" + s.rowIdx : "!" + s.rowLabel;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(s);
+    });
+
+    var gaps = [];
+    var rows = [];
+    groups.forEach(function (list) {
+      var ys = list.map(function (s) {
+        return s.y;
+      });
+      var y = median(ys);
+      var xs = list
+        .map(function (s) {
+          return s.x;
+        })
+        .sort(function (a, b) {
+          return a - b;
+        });
+      for (var i = 1; i < xs.length; i++) {
+        var d = xs[i] - xs[i - 1];
+        if (d > 2) gaps.push(d);
+      }
+      /* Every seat in one band carries the same printed header; it travels
+         with the row so the tier is still named when no header's y lands near
+         the band. */
+      var tierText = "";
+      for (var t = 0; t < list.length; t++) {
+        if (list[t].tier) {
+          tierText = list[t].tier;
+          break;
+        }
+      }
+      rows.push({
+        label: list[0].rowLabel,
+        y: y,
+        w: 0,
+        h: 0,
+        price: 0,
+        tierText: tierText,
+        seats: list
+          .slice()
+          .sort(function (a, b) {
+            return a.x - b.x;
+          })
+          .map(function (s) {
+            return {
+              number: s.label,
+              label: s.label,
+              seatId: s.rowLabel + "-" + s.label,
+              accessible: s.accessible,
+              x: s.x,
+              y: s.y,
+              w: 0,
+              h: 0,
+              fill: null,
+              stroke: null,
+              textFill: null,
+              status: s.status,
+              price: 0,
+              colIndex: s.colIndex,
+              source: s.source,
+              el: s.el,
+              pageX: s.x,
+              pageY: s.y,
+              canvasIdx: s.canvasIdx,
+            };
+          }),
+      });
+    });
+    /* Back to front, exactly like `konvaRows`: the payload emits the reverse
+       and `rowIndex 0` is the row nearest the screen. */
+    rows.sort(function (a, b) {
+      return a.y - b.y;
+    });
+
+    report.rows = rows;
+    report.pitch = median(gaps) || 0;
+    report.dropReason = droppedText(report);
+    return report;
+  }
+
+  /**
+   * Tier headers for a mapper room.
+   *
+   * The engine reports the captions it placed rows against (drawn on the
+   * canvas or printed in the DOM beside it); each row's own header is added at
+   * the row's height so a band keeps its price even when the caption sits far
+   * above it, and the DOM tier elements are the last source — the same belt
+   * and braces the canvas path has always used.
+   */
+  function mapperTiers(scan, rows) {
+    var texts = [];
+    ((scan && scan.tiers) || []).forEach(function (t) {
+      if (t && t.t) texts.push({ text: t.t, y: finiteOr(t.cy, 0) });
+    });
+    (rows || []).forEach(function (r) {
+      if (r.tierText) texts.push({ text: r.tierText, y: r.y });
+    });
+    domTierTexts().forEach(function (t) {
+      texts.push(t);
+    });
+    return tierSources(texts);
+  }
+
+  /* ------------------------------------------------------------------ */
   /* 3. DOM path                                                         */
   /* ------------------------------------------------------------------ */
 
@@ -1391,8 +1598,12 @@
           clickables[id] = { kind: "konva", seatId: String(s.seatId || key) };
         } else if (s.source === "canvas") {
           // Remember where on the page this seat lives, so a click in 3D can be
-          // dispatched at the right point on the canvas.
-          clickables[id] = { kind: "canvas", x: s.pageX, y: s.pageY };
+          // dispatched at the right point on the right canvas: the mapper
+          // engine records which canvas drew the seat, and a page with a
+          // minimap must not receive the click on the wrong element.
+          var canvasAction = { kind: "canvas", x: s.pageX, y: s.pageY };
+          if (s.canvasIdx !== undefined && s.canvasIdx !== null) canvasAction.canvasIdx = s.canvasIdx;
+          clickables[id] = canvasAction;
         } else {
           clickables[id] = { kind: "dom", key: key };
         }
@@ -1593,7 +1804,55 @@
       diagnostics.konvaStage = konva.stage || null;
       diagnostics.screenSide = konvaScreenSide(konva, konvaRoom.rows);
       rows = konvaRoom.rows;
-    } else if (domSeats.length >= 10) {
+    } else {
+      /* The mapper engine — the ported `bms-seat-mapper` pipeline — is the
+         primary reconstruction path: canvas ops first (the page's own pixels,
+         read through `latestOps`/`mergeText`/`seatsFromCanvas`), the DOM only
+         when the canvas carried no room. The scene graph still outranks it
+         when the page exposes one, because the page's own records carry the
+         printed number, the price and the seat id exactly, where any
+         reconstruction can only infer them.
+
+         A quiet probe with no capture has nothing to give the engine and must
+         not walk the whole document, so it is skipped; a capture that carries
+         mapper ops is always worth reading. */
+      var mapperScan = null;
+      if (window.__CineViewBmsMapper && (!quiet || (captured && captured.mapper))) {
+        try {
+          mapperScan = window.__CineViewBmsMapper.scan(captured);
+        } catch (e) {
+          diagnostics.mapperError = String((e && e.message) || e);
+        }
+      }
+      if (mapperScan && mapperScan.seats && mapperScan.seats.length) {
+        var mapperRoom = mapperRows(mapperScan);
+        /* Counts only: the seats themselves carry live DOM nodes, and a node
+           in `diagnostics` would make the capture reply throw. */
+        diagnostics.mapperRoom = {
+          engine: mapperRoom.engine,
+          extracted: mapperRoom.extracted,
+          used: mapperRoom.used,
+          dropped: mapperRoom.dropped,
+          dropReason: mapperRoom.dropReason || "none",
+        };
+        if (mapperRoom.rows.length) {
+          source = "mapper";
+          seats = [];
+          mapperRoom.rows.forEach(function (r) {
+            r.seats.forEach(function (s) {
+              seats.push(s);
+            });
+          });
+          labels = [];
+          tiers = mapperTiers(mapperScan, mapperRoom.rows);
+          diagnostics.pitch = mapperRoom.pitch;
+          diagnostics.mapperEngine = mapperScan.source;
+          rows = mapperRoom.rows;
+        }
+      }
+    }
+
+    if (!rows.length && domSeats.length >= 10) {
       source = "dom";
       seats = domSeats;
       railLabels = readRailLabels();
@@ -1601,7 +1860,7 @@
         return { label: l.label, y: l.clientY, viewport: true, x: l.x };
       });
       tiers = tierSources(domTierTexts());
-    } else if (primary) {
+    } else if (!rows.length && primary) {
       source = "canvas";
       var paired = pairCanvasSeats(primary.canvas);
       var c = primary.canvas;
@@ -1674,9 +1933,19 @@
           konvaRoom.extracted +
           " Konva seats but none could be placed, dropped " +
           (konvaRoom.dropReason || "unknown");
+      } else if (diagnostics.mapperRoom && diagnostics.mapperRoom.extracted > 0) {
+        noSeatReason =
+          "the mapper read " +
+          diagnostics.mapperRoom.extracted +
+          " seats but none could be placed, dropped " +
+          (diagnostics.mapperRoom.dropReason || "unknown");
       }
       diagnostics.reason = noSeatReason;
-      diagnostics.dropReason = konvaRoom ? konvaRoom.dropReason || "none" : "no konva snapshot";
+      diagnostics.dropReason = konvaRoom
+        ? konvaRoom.dropReason || "none"
+        : diagnostics.mapperRoom
+          ? diagnostics.mapperRoom.dropReason || "none"
+          : "no konva snapshot";
       if (konva && konva.seats && konva.seats.length) logKonvaDebug(konvaRoom, 0, diagnostics, quiet);
       try {
         if (!quiet) console.info(
@@ -1687,7 +1956,11 @@
           "orphanNumbers=" + diagnostics.orphanNumbers,
           "captured=" + (captured && captured.canvases ? captured.canvases.length : 0),
           "konvaSeats=" + (konva && konva.seats ? konva.seats.length : 0),
-          "konvaReason=" + (konvaRoom ? konvaRoom.dropReason || "none" : "no snapshot")
+          "konvaReason=" + (konvaRoom ? konvaRoom.dropReason || "none" : "no snapshot"),
+          "mapper=" +
+            (diagnostics.mapperRoom
+              ? diagnostics.mapperRoom.used + "/" + diagnostics.mapperRoom.extracted + " " + (diagnostics.mapperRoom.dropReason || "")
+              : "none")
         );
       } catch (e) {
         /* ignore */
@@ -1695,15 +1968,16 @@
       return { payload: null, summary: null, reason: noSeatReason, diagnostics: diagnostics };
     }
 
-    /* Konva rows arrive already grouped by the page's own row number and
-       already placed by column, so they are not regrouped. A single-seat row is
-       real on the stage (a cutout beside an aisle) and is kept, where a canvas
-       reconstruction still has to guard against a phantom. */
-    if (source !== "konva") {
+    /* Konva rows and mapper rows arrive already grouped — by the page's own
+       row number, and by the engine's row bands — and already placed by
+       column, so they are not regrouped. A single-seat row is real (a cutout
+       beside an aisle) and is kept, where a canvas reconstruction still has
+       to guard against a phantom. */
+    if (source !== "konva" && source !== "mapper") {
       rows = groupRows(seats, labels);
     }
     rows = rows.filter(function (r) {
-      return r.seats.length >= (source === "konva" ? 1 : 2);
+      return r.seats.length >= (source === "konva" || source === "mapper" ? 1 : 2);
     });
     if (!rows.length) {
       diagnostics.reason = "no rows found";
@@ -1715,7 +1989,9 @@
       return { payload: null, summary: null, reason: "no rows found", diagnostics: diagnostics };
     }
 
-    var pitch = source === "konva" ? diagnostics.pitch : assignColumns(rows);
+    /* Konva and mapper seats carry their column index already, computed
+       against the room's own pitch; only a reconstruction has to assign one. */
+    var pitch = source === "konva" || source === "mapper" ? diagnostics.pitch : assignColumns(rows);
     diagnostics.pitch = pitch;
 
     var bundle = buildPayload(rows, {
@@ -1789,6 +2065,33 @@
       }
     }
 
+    /* The mapper gets its own line for the same reason Konva does: which of
+       the two engines (canvas ops or DOM boxes) built the room, how many
+       seats survived, and what every tier came out as. */
+    if (source === "mapper") {
+      var mapperCounts = { available: 0, booked: 0, selected: 0 };
+      bundle.payload.rows.forEach(function (r) {
+        r.seats.forEach(function (seat) {
+          if (mapperCounts[seat.status] !== undefined) mapperCounts[seat.status] += 1;
+        });
+      });
+      try {
+        if (!quiet) console.info(
+          "[CineView 3D BMS]",
+          "mapper " + (diagnostics.mapperEngine || "canvas") + ":",
+          "seats=" + bundle.summary.seats,
+          "rows=" + bundle.summary.rows,
+          "columns=" + bundle.summary.columns,
+          "avail=" + mapperCounts.available,
+          "booked=" + mapperCounts.booked,
+          "selected=" + mapperCounts.selected,
+          "tiers=" + diagnostics.tiers.join(" | ")
+        );
+      } catch (e) {
+        /* a missing console is not a parse failure */
+      }
+    }
+
     try {
       if (!quiet) console.info(
         "[CineView 3D BMS]",
@@ -1824,11 +2127,15 @@
     assignColumns: assignColumns,
     logCapture: logCapture,
     konvaRows: konvaRows,
+    mapperRows: mapperRows,
+    mapperStatus: mapperStatus,
+    mapperTiers: mapperTiers,
     _internals: {
       collectDomSeats: collectDomSeats,
       readRailLabels: readRailLabels,
       activeShowtimePill: activeShowtimePill,
       crossAisleRows: crossAisleRows,
+      tierForRow: tierForRow,
     },
   };
 })();

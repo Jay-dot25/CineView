@@ -472,6 +472,8 @@
         stageCount: (captured && captured.stageCount) || 0,
         seatGroupCount: (captured && captured.seatGroupCount) || 0,
         konvaError: (captured && captured.konvaError) || "",
+        mapperCanvases: (captured && captured.mapperCanvases) || 0,
+        mapperError: (captured && captured.mapperError) || "",
         injectError: (captured && captured.injectError) || "",
         attempts: (captured && captured.attempts) || 0,
       };
@@ -612,7 +614,14 @@
           ["Konva seats", String(cap.seatGroupCount || 0)],
           ["Konva rows", String(d.konvaRoom && d.konvaRoom.used ? d.konvaRoom.used + " seats used" : "0")],
           ["Konva drop", (d.konvaRoom && d.konvaRoom.dropReason) || "none"],
-          ["Hook error", cap.konvaError || cap.injectError || "none"],
+          ["Mapper canvases", String(cap.mapperCanvases || 0)],
+          [
+            "Mapper seats",
+            d.mapperRoom
+              ? d.mapperRoom.used + " of " + d.mapperRoom.extracted + " (" + (d.mapperRoom.dropReason || "none") + ")"
+              : "0",
+          ],
+          ["Hook error", cap.konvaError || cap.mapperError || cap.injectError || "none"],
           ["Seats in the page", String(d.domSeats || 0)],
           ["Boxes captured", String(d.rawBoxes || 0)],
           ["Numbers captured", String(d.rawTexts || 0)],
@@ -1175,10 +1184,12 @@
     }
 
     // A canvas seat has no element: the action is a pointer gesture at the
-    // seat's stored page position, followed by a fresh capture.
+    // seat's stored position on its own canvas — the mapper engine's route
+    // back to the page's seat — followed by a fresh read of the room.
     if (action && action.kind === "canvas") {
-      clickCanvasAt(action.x, action.y);
-      // The page repaints after the synthetic click; re-read once it has.
+      clickCanvasAt(action.x, action.y, action.canvasIdx);
+      // The page repaints after the synthetic click; re-read once it has, so
+      // the 3D room shows whatever BookMyShow actually did.
       setTimeout(function () {
         parseFull(function (full) {
           if (!full) return;
@@ -1198,6 +1209,17 @@
     } catch (e) {
       /* ignore */
     }
+    /* The DOM seat is the mapper's own element ref (tagged with
+       `data-cineview-seat` by the parser), and the page owns its state: after
+       the click the room is re-read and only the statuses are resent, exactly
+       as the canvas and Konva paths do. */
+    setTimeout(function () {
+      parseFull(function (full) {
+        if (!full) return;
+        var merged = mergeStatuses(full);
+        if (merged) sendLayout(merged);
+      });
+    }, 120);
   }
 
   /**
@@ -1205,18 +1227,25 @@
    *
    * BookMyShow listens for pointer events on the canvas, so a bare `click()` is
    * not enough: the full pointer sequence is dispatched in order, bubbling, at
-   * the seat's own coordinates.
+   * the seat's own coordinates. The mapper engine knows *which* canvas drew
+   * the seat, so that element is preferred; without an index the largest
+   * canvas is the map, which is what a page with one canvas always has.
    */
-  function clickCanvasAt(clientX, clientY) {
+  function clickCanvasAt(clientX, clientY, canvasIdx) {
     var canvas = null;
     var canvases = toArray(document.querySelectorAll("canvas"));
-    var bestArea = 0;
-    for (var i = 0; i < canvases.length; i++) {
-      var b = canvases[i].getBoundingClientRect();
-      var area = b.width * b.height;
-      if (area > bestArea) {
-        bestArea = area;
-        canvas = canvases[i];
+    if (typeof canvasIdx === "number" && canvasIdx >= 0 && canvasIdx < canvases.length) {
+      canvas = canvases[canvasIdx];
+    }
+    if (!canvas) {
+      var bestArea = 0;
+      for (var i = 0; i < canvases.length; i++) {
+        var b = canvases[i].getBoundingClientRect();
+        var area = b.width * b.height;
+        if (area > bestArea) {
+          bestArea = area;
+          canvas = canvases[i];
+        }
       }
     }
     if (!canvas) return;
