@@ -28,3 +28,7 @@ next-env.d.ts
 
 # user trailer (optional drop-in)
 /public/trailer.mp4
+
+# test scratch (compiled by test/logic/embed-preselect.test.js)
+.embed-test-*/
+.cineview-test-tsconfig.json

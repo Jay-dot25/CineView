@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "BMS Seat Mapper",
+  "version": "0.2.0",
+  "description": "Reads the seat layout on a BookMyShow seat-selection page and rebuilds it as an exact row/column matrix.",
+  "permissions": [
+    "storage",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "*://*.bookmyshow.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Map seats"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.bookmyshow.com/*"
+      ],
+      "js": [
+        "hook.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.bookmyshow.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "overlay.css"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle",
+      "match_about_blank": true
+    }
+  ]
+}
