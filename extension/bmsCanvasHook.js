@@ -1303,22 +1303,43 @@
     var before = konvaStatus(chosen.seatObj, attrOf(seatParts(chosen.group).rect, "fill"), null, chosen.seatObj.seatType);
     var group = chosen.group;
 
-    // The page's own handler, with a real event, so its bookkeeping stays sane.
+    /* The page's own handler, invoked directly on the seat's Group with a
+       real event, so its bookkeeping stays sane. This is the priority path
+       while CineView's full-screen overlay covers the page: a synthetic
+       screen-coordinate click can be swallowed or land on the wrong pixel
+       under the iframe, but a Konva Group event needs no coordinates at
+       all. */
+    var fired = false;
     try {
-      var evt = null;
-      try {
-        evt = new MouseEvent("click", { bubbles: true, cancelable: true });
-      } catch (e) {
-        evt = { type: "click" };
-      }
-      var fireArg = { evt: evt, target: group, currentTarget: group };
       if (typeof group.fire === "function") {
+        var evt = null;
+        try {
+          evt = new MouseEvent("click", { bubbles: true, cancelable: true });
+        } catch (e) {
+          evt = { type: "click" };
+        }
+        var fireArg = { evt: evt, target: group, currentTarget: group };
         group.fire("click", fireArg, true);
         group.fire("tap", fireArg, true);
+        fired = true;
       }
     } catch (e) {
-      /* fall through to the pointer sequence */
+      fired = false;
     }
+
+    if (fired) {
+      return {
+        ok: true,
+        seatId: want,
+        before: before,
+        via: "group",
+        stage: chosen.stage.index,
+      };
+    }
+
+    /* Only when the direct invocation is unavailable — a Konva too old to
+       fire, a group that will not take an event — fall back to clicking the
+       canvas at the seat's own point. */
 
     // A seat drawn on a canvas has no DOM node: the pointer sequence is the
     // only path, and it has to be at the seat's live position.
@@ -1384,7 +1405,17 @@
       }
     }
 
-    return { ok: true, seatId: want, before: before, point: point, stage: chosen.stage.index };
+    if (point) {
+      return {
+        ok: true,
+        seatId: want,
+        before: before,
+        via: "coords",
+        point: point,
+        stage: chosen.stage.index,
+      };
+    }
+    return { ok: false, seatId: want, reason: "no click path on this group" };
   }
 
   /** The status of one seat by id, for the caller's before/after comparison. */

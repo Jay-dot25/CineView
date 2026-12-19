@@ -5,6 +5,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { useBookingStore } from "@/store/useBookingStore";
 import { eyePosition } from "@/utils/seatScoring";
+import { scaledScreen } from "@/config/theatreGeometry";
 import type { GridLayout } from "@/types";
 
 const DEG = 180 / Math.PI;
@@ -161,6 +162,81 @@ export default function CameraRig() {
     fp.current.pitch = 0;
   }, [mode]);
 
+  /**
+   * Arrow-key seat stepping in Seat View: Left/Right walk the row, Up/Down
+   * (toward and away from the screen) hop rows, always landing on the seat
+   * closest to the one you left. Without a focus, the first press enters
+   * Seat View rather than doing nothing.
+   */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const state = useBookingStore.getState();
+      if (state.cameraMode !== "firstPerson" || !state.screening) return;
+      const el = e.target as HTMLElement | null;
+      if (
+        el &&
+        (el.tagName === "INPUT" ||
+          el.tagName === "TEXTAREA" ||
+          el.isContentEditable)
+      ) {
+        return;
+      }
+      const step: Record<string, [number, number]> = {
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+      };
+      const d = step[e.key];
+      if (!d) return;
+      e.preventDefault();
+
+      const seats = state.screening.seats;
+      const cur =
+        seats.find((s) => s.id === state.focusedSeatId) ??
+        seats.find((s) => state.selectedSeatIds.includes(s.id)) ??
+        null;
+      if (!cur) {
+        state.enterSeatView();
+        return;
+      }
+
+      const rowZ = new Map<string, number>();
+      for (const s of seats) {
+        rowZ.set(s.row, Math.min(rowZ.get(s.row) ?? Infinity, s.z));
+      }
+      const rowLabels = Array.from(rowZ.keys()).sort(
+        (a, b) => (rowZ.get(a) as number) - (rowZ.get(b) as number)
+      );
+
+      let nextId: string | null = null;
+      if (d[0] !== 0) {
+        const inRow = seats
+          .filter((s) => s.row === cur.row)
+          .sort((a, b) => a.x - b.x);
+        const i = inRow.findIndex((s) => s.id === cur.id);
+        nextId = inRow[i + d[0]]?.id ?? null;
+      } else {
+        const ri = rowLabels.indexOf(cur.row);
+        const ti = ri + d[1];
+        if (ti >= 0 && ti < rowLabels.length) {
+          let best = Infinity;
+          for (const s of seats) {
+            if (s.row !== rowLabels[ti]) continue;
+            const dist = Math.abs(s.x - cur.x);
+            if (dist < best) {
+              best = dist;
+              nextId = s.id;
+            }
+          }
+        }
+      }
+      if (nextId) useBookingStore.getState().setFocusedSeat(nextId);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   // Pointer drag to orbit (aerial/side) or look-around (first person).
   useEffect(() => {
     const el = gl.domElement;
@@ -228,7 +304,8 @@ export default function CameraRig() {
     if (m === "firstPerson" && seat) {
       const eye = eyePosition(seat);
       targetPos.current.set(eye.x, eye.y, eye.z);
-      const c = screening.layout.screenCenter;
+      // Aim at the screen as the user has it sized, not the native one.
+      const c = scaledScreen(screening.layout, state.screenScale).center;
       const fwd = new THREE.Vector3(
         c.x - eye.x,
         c.y - eye.y,
@@ -237,7 +314,9 @@ export default function CameraRig() {
       const euler = new THREE.Euler(fp.current.pitch, fp.current.yaw, 0, "YXZ");
       fwd.applyEuler(euler);
       targetLook.current.copy(targetPos.current).add(fwd);
-      targetFov = 62;
+      // A natural seated lens (~52°), not the wide establishing lens: the
+      // screen should read at a human scale from the chair.
+      targetFov = 52;
     } else if (m === "side") {
       targetPos.current.set(
         f.look.x +

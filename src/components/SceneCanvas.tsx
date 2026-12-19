@@ -32,8 +32,9 @@ function StudioEnvironment() {
        ceiling and still soft enough to remove the hard room edges. */
     const env = pmrem.fromScene(RoomEnvironment(), 0.04);
     scene.environment = env.texture;
-    // Keep reflections subordinate to the screen light.
-    scene.environmentIntensity = 0.32;
+    // Dark cinema: the whole hall's reflections stay at or below 0.08 so the
+    // screen, not the room, is what glows.
+    scene.environmentIntensity = 0.08;
     return () => {
       env.dispose();
       pmrem.dispose();

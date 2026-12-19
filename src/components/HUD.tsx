@@ -49,6 +49,15 @@ const PREFERENCES_SHORT: Record<RecommendMode, string> = {
   aisleAccess: "Aisle Access",
 };
 
+/* Screen Size presets: match a small single screen, a standard multiplex
+   screen, or a massive Laser 4K / PLF hall. The slider fine-tunes between
+   and beyond, and every score follows the screen live. */
+const SCREEN_PRESETS: { id: string; label: string; value: number }[] = [
+  { id: "standard", label: "Standard", value: 1 },
+  { id: "large", label: "Large", value: 1.15 },
+  { id: "imax", label: "IMAX", value: 1.3 },
+];
+
 /* Score colour: three matte steps, no neon, no rainbow. */
 function scoreColor(score: number) {
   if (score >= 80) return "#4F7D5C";
@@ -85,6 +94,9 @@ function ScoreBar({ seat }: { seat: Seat }) {
 export default function HUD() {
   const mode = useBookingStore((s) => s.cameraMode);
   const setMode = useBookingStore((s) => s.setCameraMode);
+  const enterSeatView = useBookingStore((s) => s.enterSeatView);
+  const screenScale = useBookingStore((s) => s.screenScale);
+  const setScreenScale = useBookingStore((s) => s.setScreenScale);
   const screening = useBookingStore((s) => s.screening);
   const selectedIds = useBookingStore((s) => s.selectedSeatIds);
   const focusedId = useBookingStore((s) => s.focusedSeatId);
@@ -127,7 +139,7 @@ export default function HUD() {
             {MODES.map((m) => (
               <button
                 key={m.id}
-                onClick={() => setMode(m.id)}
+                onClick={() => (m.id === "firstPerson" ? enterSeatView() : setMode(m.id))}
                 aria-pressed={mode === m.id}
                 className={`flex-1 whitespace-nowrap px-1.5 py-1.5 text-[10px] font-medium transition-colors duration-100 ${
                   mode === m.id
@@ -193,6 +205,11 @@ export default function HUD() {
                 {recommendation.reason}
               </p>
             )}
+            <ScreenSizeControl
+              scale={screenScale}
+              onChange={setScreenScale}
+              className="mt-2 border-t border-ink-700 pt-2"
+            />
             {focusedSeat && (
               <div className="mt-2 border-t border-ink-700 pt-2">
                 <div className="flex items-baseline justify-between gap-2">
@@ -221,7 +238,7 @@ export default function HUD() {
             {MODES.map((m) => (
               <button
                 key={m.id}
-                onClick={() => setMode(m.id)}
+                onClick={() => (m.id === "firstPerson" ? enterSeatView() : setMode(m.id))}
                 aria-pressed={mode === m.id}
                 className={`flex-1 px-1.5 py-2 text-[11px] font-medium transition-colors duration-100 ${
                   mode === m.id
@@ -266,6 +283,11 @@ export default function HUD() {
                 {recommendation.reason}
               </p>
             )}
+            <ScreenSizeControl
+              scale={screenScale}
+              onChange={setScreenScale}
+              className="mt-2 border-t border-ink-700 pt-2"
+            />
           </div>
 
           {focusedSeat && (
@@ -405,5 +427,62 @@ export default function HUD() {
         </div>
       </div>
     </>
+  );
+}
+
+/**
+ * Adjusting Screen Size: presets for the three hall realities plus a
+ * fine-tune slider. Everything downstream — screen mesh, bounce light,
+ * Seat Quality Score — follows the value while it moves.
+ */
+function ScreenSizeControl({
+  scale,
+  onChange,
+  className = "",
+}: {
+  scale: number;
+  onChange: (v: number) => void;
+  className?: string;
+}) {
+  const pct = Math.round(scale * 100);
+  return (
+    <div className={className}>
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-slate-500">
+          Screen size
+        </p>
+        <span className="font-mono text-[9px] tabular-nums text-slate-300">
+          {pct}%
+        </span>
+      </div>
+      <div className="mt-1 grid grid-cols-3 gap-1">
+        {SCREEN_PRESETS.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            onClick={() => onChange(p.value)}
+            aria-pressed={Math.abs(scale - p.value) < 0.005}
+            className={`rounded-sm border px-1 py-1.5 text-[10px] font-medium transition-colors duration-100 ${
+              Math.abs(scale - p.value) < 0.005
+                ? "border-crimson-500 bg-crimson-700/40 text-paper-50"
+                : "border-ink-600 text-slate-400 hover:border-ink-500 hover:text-paper-50"
+            }`}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+      <input
+        type="range"
+        min={80}
+        max={130}
+        step={1}
+        value={pct}
+        onChange={(e) => onChange(Number(e.target.value) / 100)}
+        aria-label="Screen size percent"
+        title={`Screen size ${pct}% of the hall's native screen`}
+        className="mt-1.5 h-1 w-full cursor-pointer appearance-none rounded-sm bg-ink-700 accent-crimson-500"
+      />
+    </div>
   );
 }

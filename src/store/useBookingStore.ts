@@ -16,6 +16,7 @@ import { CURRENCY, getGrid, getMovie, getShowtime, getTheatre } from "@/data/vij
 import {
   findBestAvailable,
   recommendSeats,
+  scaleScreenPreset,
   scoreAllSeats,
 } from "@/utils/seatScoring";
 import { postSeats } from "@/lib/seatApi";
@@ -167,6 +168,12 @@ interface BookingState {
   focusedSeatId: string | null;
   hoveredSeatId: string | null;
   cameraMode: CameraMode;
+  /**
+   * User screen-size multiplier (0.8–1.3) for the Adjusting Screen Size
+   * control: PLF/Laser halls render bigger, small screens smaller, and every
+   * Seat Quality Score is recomputed against the scaled screen live.
+   */
+  screenScale: number;
   trailerPlaying: boolean;
   trailerMuted: boolean;
   recommendMode: RecommendMode;
@@ -190,6 +197,10 @@ interface BookingState {
   clearSelection: () => void;
   setFocusedSeat: (id: string | null) => void;
   setCameraMode: (mode: CameraMode) => void;
+  /** Enter Seat View: focus the selected seat, else the best centre seat. */
+  enterSeatView: () => void;
+  /** Resize the screen (0.8–1.3) and rescore the house against it. */
+  setScreenScale: (scale: number) => void;
   setRecommendMode: (mode: RecommendMode) => void;
   recommend: () => void;
   setHovered: (id: string | null) => void;
@@ -215,6 +226,7 @@ export const useBookingStore = create<BookingState>((set, get) => ({
   focusedSeatId: null,
   hoveredSeatId: null,
   cameraMode: "aerial",
+  screenScale: 1,
   trailerPlaying: true,
   trailerMuted: true,
   recommendMode: "bestOverall",
@@ -243,6 +255,7 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       focusedSeatId: null,
       hoveredSeatId: null,
       cameraMode: "aerial",
+      screenScale: 1,
       recommendation: null,
       booking: { phase: "idle", ticket: null },
     });
@@ -275,7 +288,16 @@ export const useBookingStore = create<BookingState>((set, get) => ({
   loadScreeningObject: (screening, options) => {
     const current = get();
     const preserve = options?.preserveSelection === true;
-    const keep = preserve && current.screening !== null;
+    /* A layout for the *same showtime* is a status refresh of the map already
+       on screen, whatever flag the caller remembered to pass: the click-back
+       re-read after a 3D toggle arrives without one. After the first
+       hydration, such a refresh can never reset the camera or drop the focus —
+       the Seat View the user is sitting in belongs to them until they leave
+       it, even when BookMyShow did not confirm the toggle. */
+    const sameShowtime =
+      current.screening !== null &&
+      current.screening.showtime.id === screening.showtime.id;
+    const keep = (preserve || sameShowtime) && current.screening !== null;
 
     // Keep only ids that still exist and are still selectable.
     let stillValid = keep
@@ -306,20 +328,24 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       deselectedSeatIds: [],
       toggleHistory: keep ? current.toggleHistory : [],
       // The first pick on the page is the one the user is looking at, so it is
-      // where the camera starts; a preserved selection keeps its own focus.
-      focusedSeatId: keep && stillValid.includes(current.focusedSeatId ?? "")
+      // where the camera starts; a refresh keeps its own focus and mode, even
+      // when the refreshed statuses empty the selection.
+      focusedSeatId: keep
         ? current.focusedSeatId
-        : stillValid[0] ?? null,
+        : stillValid.includes(current.focusedSeatId ?? "")
+          ? current.focusedSeatId
+          : stillValid[0] ?? null,
       hoveredSeatId: null,
       /* Seat View when something is selected, Aerial when nothing is: a
          camera starting inside the hall with no seat to sit in is the empty,
-         disorienting view this avoids. */
-      cameraMode:
-        stillValid.length === 0
+         disorienting view this avoids. A refresh never takes this decision
+         again — only a genuinely new map does. */
+      cameraMode: keep
+        ? current.cameraMode
+        : stillValid.length === 0
           ? "aerial"
-          : keep
-            ? current.cameraMode
-            : "firstPerson",
+          : "firstPerson",
+      screenScale: keep ? current.screenScale : 1,
       recommendation: null,
       booking: { phase: "idle", ticket: null },
     });
@@ -406,12 +432,15 @@ export const useBookingStore = create<BookingState>((set, get) => ({
         if (s.selectedSeatIds.length >= MAX_SEATS) return {};
         selectedSeatIds = [...s.selectedSeatIds, id];
       }
-      const focusedSeatId =
-        selectedSeatIds.length > 0
-          ? selectedSeatIds.includes(s.focusedSeatId ?? "")
+      const focusedSeatId = wasSelected
+        ? // Deselecting: stay on the seat if it is still yours, otherwise fall
+          // back to the last one still selected.
+          selectedSeatIds.includes(s.focusedSeatId ?? "")
             ? s.focusedSeatId
-            : selectedSeatIds[selectedSeatIds.length - 1]
-          : null;
+            : selectedSeatIds[selectedSeatIds.length - 1] ?? null
+        : // Selecting: the seat you just clicked is the one you preview — any
+          // seat, every time, not the first one you picked earlier.
+          id;
       return {
         selectedSeatIds,
         // Recorded so the embed can post an explicit deselection to the host.
@@ -496,6 +525,72 @@ export const useBookingStore = create<BookingState>((set, get) => ({
 
   setFocusedSeat: (id) => set({ focusedSeatId: id }),
   setCameraMode: (mode) => set({ cameraMode: mode }),
+
+  /**
+   * Enter Seat View without depending on a click having landed: the HUD's
+   * Seat View button must never do nothing. Focus the seat the user already
+   * has selected (the one they are about to sit in), and with no selection
+   * fall back to the seat nearest the centre of the house — a real place to
+   * preview from instead of an empty mode switch.
+   */
+  enterSeatView: () =>
+    set((s) => {
+      if (!s.screening) return {};
+      const seats = s.screening.seats;
+      const selected =
+        (s.focusedSeatId && s.selectedSeatIds.includes(s.focusedSeatId)
+          ? s.focusedSeatId
+          : s.selectedSeatIds[0]) ?? null;
+      let id = selected;
+      if (!id) {
+        let cx = 0;
+        let cz = 0;
+        for (const seat of seats) {
+          cx += seat.x;
+          cz += seat.z;
+        }
+        const n = Math.max(1, seats.length);
+        cx /= n;
+        cz /= n;
+        let bestDist = Infinity;
+        for (const seat of seats) {
+          if (seat.status !== "available") continue;
+          const d = (seat.x - cx) ** 2 + (seat.z - cz) ** 2;
+          if (d < bestDist) {
+            bestDist = d;
+            id = seat.id;
+          }
+        }
+        if (!id && seats.length > 0) id = seats[0].id;
+      }
+      if (!id) return {};
+      return { focusedSeatId: id, cameraMode: "firstPerson" };
+    }),
+
+  setScreenScale: (scale) =>
+    set((s) => {
+      const next = Math.max(0.8, Math.min(1.3, scale));
+      if (next === s.screenScale) return {};
+      if (!s.screening) return { screenScale: next };
+      // Rescore against the resized screen so the quality numbers the HUD
+      // shows follow the slider while it moves.
+      const preset = scaleScreenPreset(s.screening.preset, next);
+      const scored = scoreAllSeats(s.screening.seats, preset);
+      const best = findBestAvailable(scored);
+      const bestId = best?.id ?? null;
+      const seats = scored.map((x) => ({ ...x, best: x.id === bestId }));
+      return {
+        screenScale: next,
+        screening: {
+          ...s.screening,
+          preset,
+          seats,
+          bestSeatId: bestId,
+          layout: withSeats(s.screening.layout, seats),
+        },
+      };
+    }),
+
   setRecommendMode: (mode) => set({ recommendMode: mode }),
 
   recommend: () => {

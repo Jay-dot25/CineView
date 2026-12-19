@@ -31,4 +31,5 @@ next-env.d.ts
 
 # test scratch (compiled by test/logic/embed-preselect.test.js)
 .embed-test-*/
+.ts-test-*/
 .cineview-test-tsconfig.json

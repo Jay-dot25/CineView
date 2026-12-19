@@ -363,7 +363,7 @@ function chairMaterial(kind: ChairPart["material"]) {
         color: "#6b1420",
         roughness: 0.86,
         metalness: 0.0,
-        envMapIntensity: 0.35,
+        envMapIntensity: 0.08,
       });
     case "fabricDeep":
       // Executive rows: deeper burgundy weave.
@@ -371,7 +371,7 @@ function chairMaterial(kind: ChairPart["material"]) {
         color: "#521019",
         roughness: 0.88,
         metalness: 0.0,
-        envMapIntensity: 0.3,
+        envMapIntensity: 0.08,
       });
     case "leather":
       // Dark charcoal stitched leather with a soft sheen.
@@ -379,7 +379,7 @@ function chairMaterial(kind: ChairPart["material"]) {
         color: "#23262e",
         roughness: 0.45,
         metalness: 0.04,
-        envMapIntensity: 0.7,
+        envMapIntensity: 0.08,
       });
     case "velvet":
       // Plush dark-espresso / obsidian leather.
@@ -387,21 +387,21 @@ function chairMaterial(kind: ChairPart["material"]) {
         color: "#1c1917",
         roughness: 0.38,
         metalness: 0.03,
-        envMapIntensity: 0.85,
+        envMapIntensity: 0.08,
       });
     case "metal":
       return new THREE.MeshStandardMaterial({
         color: "#14161b",
         roughness: 0.55,
         metalness: 0.75,
-        envMapIntensity: 0.5,
+        envMapIntensity: 0.08,
       });
     case "chrome":
       return new THREE.MeshStandardMaterial({
         color: "#0a0b0e",
         roughness: 0.3,
         metalness: 0.9,
-        envMapIntensity: 0.6,
+        envMapIntensity: 0.08,
       });
     case "glow":
       return new THREE.MeshStandardMaterial({
@@ -512,10 +512,13 @@ function ChairSet({ seats, category }: ChairSetProps) {
 /* Audience                                                            */
 /* ------------------------------------------------------------------ */
 
+/* Dark-cinema silhouettes: in a hall lit by the screen, faces and clothes
+   read as muted charcoal, slate and deep-brown shapes — never bright skin
+   tones catching an imaginary lightbulb. */
 const PALETTES = {
-  skin: ["#e8c4a2", "#d9a884", "#c68b62", "#a96b45", "#8a5230", "#6b3d24", "#f0d3b6"],
-  hair: ["#1a1613", "#241c16", "#3a2a1e", "#4d3623", "#6b5133", "#8c7a5e", "#2b2b30", "#5c5c62"],
-  attire: ["#2f3339", "#243447", "#3b4433", "#5a2530", "#2c3742", "#3a3a42", "#4a4237", "#1f2933"],
+  skin: ["#3a2f29", "#342922", "#2e2521", "#40332b", "#332a25", "#2a2320", "#3c312a"],
+  hair: ["#17161a", "#1a1714", "#141312", "#1e1b21", "#211e19", "#191820", "#151517", "#1c1b1e"],
+  attire: ["#1d1f24", "#1b2129", "#1f241d", "#241a1d", "#1c2228", "#202026", "#23201b", "#181d22"],
 };
 
 /**
@@ -576,7 +579,7 @@ export function personParts(): PersonPart[] {
     name: "head",
     geom: merge([cranium, jaw, ...ears, nose]),
     tint: "skin",
-    roughness: 0.62,
+    roughness: 0.98,
   });
 
   // ---- hair volume ------------------------------------------------------
@@ -591,7 +594,7 @@ export function personParts(): PersonPart[] {
     name: "hair",
     geom: merge([hair, fringe]),
     tint: "hair",
-    roughness: 0.82,
+    roughness: 0.97,
   });
 
   // ---- neck -------------------------------------------------------------
@@ -606,7 +609,7 @@ export function personParts(): PersonPart[] {
       12
     ),
     tint: "skin",
-    roughness: 0.62,
+    roughness: 0.98,
   });
 
   // ---- torso: contoured chest tapering to the waist ---------------------
@@ -638,7 +641,7 @@ export function personParts(): PersonPart[] {
     name: "torso",
     geom: torso,
     tint: "attire",
-    roughness: 0.82,
+    roughness: 0.97,
   });
 
   // ---- shoulders: sloped 0.44 m span ------------------------------------
@@ -649,7 +652,7 @@ export function personParts(): PersonPart[] {
     name: "shoulders",
     geom: shoulder,
     tint: "attire",
-    roughness: 0.82,
+    roughness: 0.97,
   });
 
   // ---- arms: upper arm down/forward, forearm resting on the armrest ------
@@ -666,7 +669,7 @@ export function personParts(): PersonPart[] {
     name: "arms",
     geom: merge(arms),
     tint: "attire",
-    roughness: 0.82,
+    roughness: 0.97,
   });
 
   // Hands: small skin-tone knobs on the armrests.
@@ -680,7 +683,7 @@ export function personParts(): PersonPart[] {
     name: "hands",
     geom: merge(hands),
     tint: "skin",
-    roughness: 0.62,
+    roughness: 0.98,
   });
 
   // ---- seated lower body: thighs forward, knees, shins ------------------
@@ -700,7 +703,7 @@ export function personParts(): PersonPart[] {
     name: "legs",
     geom: merge(legs),
     tint: "attire",
-    roughness: 0.8,
+    roughness: 0.97,
   });
 
 
@@ -755,7 +758,7 @@ function Audience({ seats }: { seats: Seat[] }) {
           color: "#f5f3ee",
           roughness: part.roughness,
           metalness: part.metalness ?? 0,
-          envMapIntensity: 0.5,
+          envMapIntensity: 0.05,
         }),
       ])
     ) as Record<string, THREE.MeshStandardMaterial>;
@@ -1018,7 +1021,13 @@ export default function Seats3D() {
     return groups;
   }, [seats]);
 
-  const booked = useMemo(() => seats.filter((s) => s.status === "booked"), [seats]);
+  const focusedId = useBookingStore((s) => s.focusedSeatId);
+  // The focused seat is where the Seat View camera sits: never put an
+  // avatar there, or the lens clips inside a head.
+  const booked = useMemo(
+    () => seats.filter((s) => s.status === "booked" && s.id !== focusedId),
+    [seats, focusedId]
+  );
 
   return (
     <group>

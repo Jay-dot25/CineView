@@ -60,6 +60,27 @@ export interface ScoringReference {
 
 const refCache = new Map<string, ScoringReference>();
 
+/**
+ * A copy of `preset` with the screen resized by the HUD's Screen Size
+ * multiplier. The id is suffixed with the scale so `scoringReference` caches
+ * one design row per size instead of serving the reference of the base screen
+ * to every zoom level — the whole point of the control is that the scores
+ * move when the screen does.
+ */
+export function scaleScreenPreset(preset: Preset, scale: number): Preset {
+  if (scale === 1) return preset;
+  const k = Math.round(scale * 1000) / 1000;
+  return {
+    ...preset,
+    id: `${preset.id}@${k}`,
+    screen: {
+      ...preset.screen,
+      width: preset.screen.width * k,
+      height: preset.screen.height * k,
+    },
+  };
+}
+
 export function scoringReference(preset: Preset): ScoringReference {
   const cached = refCache.get(preset.id);
   if (cached) return cached;

@@ -93,6 +93,39 @@ export function occupancyFor(
 /* Layout builder                                                      */
 /* ------------------------------------------------------------------ */
 
+const clamp = (v: number, lo: number, hi: number) =>
+  Math.max(lo, Math.min(hi, v));
+const clamp01 = (v: number) => clamp(v, 0, 1);
+
+/**
+ * The calibrated row pitch: authored spacing is pulled into the 1.08–1.15 m
+ * band real cinemas use, so a scraped map authored at 0.95 m and a built-in
+ * hall at 1.05 m both rake like a cinema rather than a corridor.
+ */
+export function effectiveRowPitch(grid: AuditoriumGrid): number {
+  return clamp(grid.rowSpacing, 1.08, 1.15);
+}
+
+/**
+ * The screen as the user currently has it sized: the HUD multiplier scales
+ * width and height together, growing upward from the fixed stage line.
+ * Consumers (screen mesh, bounce light, camera aim, scoring) all read this
+ * so there is exactly one definition of "the screen right now".
+ */
+export function scaledScreen(
+  layout: GridLayout,
+  scale: number
+): { width: number; height: number; bottom: number; center: { x: number; y: number; z: number } } {
+  const width = layout.screenWidth * scale;
+  const height = layout.screenHeight * scale;
+  return {
+    width,
+    height,
+    bottom: layout.screenBottom,
+    center: { x: 0, y: layout.screenBottom + height / 2, z: layout.screenZ },
+  };
+}
+
 export function buildGridLayout(
   grid: AuditoriumGrid,
   showtimeId?: string,
@@ -101,11 +134,11 @@ export function buildGridLayout(
   const {
     gridCols,
     seatPitch,
-    rowSpacing,
     aisleRowDepth,
     riserHeight,
     startZ,
   } = grid;
+  const rowSpacing = effectiveRowPitch(grid);
 
   // --- 1. which columns actually hold seats? -------------------------
   const occupiedCols: number[] = [];
@@ -180,6 +213,21 @@ export function buildGridLayout(
   const verticalAisles: { x: number; z: number; width: number }[] = [];
   const tierById = new Map(grid.tiers.map((t) => [t.id, t]));
 
+  /* Progressive stadium rake: the front rows climb gently (a front-row
+     viewer should not feel perched on a shelf) and each step grows through
+     the middle and back, so the rear rake looks down over the heads in
+     front toward the screen. Cumulative, so the floor stays monotonic. */
+  const riserStep = (physicalRow: number): number => {
+    const t =
+      totalSeatRows > 1 ? physicalRow / (totalSeatRows - 1) : 0;
+    return riserHeight * (0.72 + 0.56 * clamp01(t));
+  };
+  const rowTreadY = (physicalRow: number): number => {
+    let y = 0;
+    for (let k = 1; k <= physicalRow; k++) y += riserStep(k - 1);
+    return y;
+  };
+
   let cursorZ = startZ;
   let prevTopY = 0;
 
@@ -192,7 +240,7 @@ export function buildGridLayout(
       // The landing sits at the level of the row in front of it; the row behind
       // then steps up one riser off the landing.
       const anchor = Math.ceil(aisleAnchor(listIndex));
-      const landingY = Math.max(0, anchor * riserHeight);
+      const landingY = rowTreadY(Math.max(0, anchor));
       const slot: GridRowSlot = {
         index: listIndex,
         entry,
@@ -208,7 +256,7 @@ export function buildGridLayout(
     }
 
     const p = physicalIndex(listIndex);
-    const y = p * riserHeight;
+    const y = rowTreadY(p);
     const slot: GridRowSlot = {
       index: listIndex,
       entry,
@@ -302,11 +350,30 @@ export function buildGridLayout(
   }
 
   // --- 3. screen, shell, bounds -------------------------------------
-  const screenZ = startZ - Math.max(3.2, rowSpacing * 2.4);
-  const screenBottom = 1.55;
+  /* SMPTE/THX-inspired dynamic screen, sized from the *seating* width:
+     a 355-seat Laser hall gets the wall-to-wall picture it was built for,
+     a small single screen does not get a giant one. Wide houses run a
+     wider aspect (up to 2.35:1), narrow houses the classic 1.85:1. */
+  const screenRatio = 0.85 + 0.07 * clamp01((width - 10) / 8);
+  const screenWidth = clamp(width * screenRatio, 4, width * 0.92);
+  const aspect =
+    screenWidth >= 11 ? 2.15 + 0.2 * clamp01((screenWidth - 11) / 6) : 1.85;
+  const screenHeight = screenWidth / aspect;
+
+  /* Front-row throw scales with the picture (~0.8 × screen width): row 0
+     lands at a believable 22–30° upward gaze on the screen centre and a
+     ~64° horizontal field, instead of sitting flat against the wall or
+     floating too far back to read the edges. */
+  const throwDist = clamp(screenWidth * 0.8, 3.2, 16);
+  const screenZ = startZ - throwDist;
+
+  /* Large screens are mounted high, PLF-style: raising the stage line with
+     the picture keeps row 0's neck angle inside the comfortable band even
+     when the screen spans the hall. */
+  const screenBottom = 1.55 + Math.max(0, screenWidth - 8.5) * 0.2;
   const screenCenter = {
     x: 0,
-    y: screenBottom + grid.screenHeight / 2,
+    y: screenBottom + screenHeight / 2,
     z: screenZ,
   };
 
@@ -328,8 +395,8 @@ export function buildGridLayout(
     depth,
     centerZ: (zMin + zMax) / 2,
     screenZ,
-    screenWidth: grid.screenWidth,
-    screenHeight: grid.screenHeight,
+    screenWidth,
+    screenHeight,
     screenBottom,
     screenCenter,
     backY,
@@ -402,7 +469,7 @@ export function presetFromLayout(layout: GridLayout): ScreenPreset {
     rows,
     layout: {
       startZ: grid.startZ,
-      rowSpacing: grid.rowSpacing,
+      rowSpacing: effectiveRowPitch(grid),
       riserHeight: grid.riserHeight,
       seatPitch: grid.seatPitch,
       centerAisleGap: grid.seatPitch,
