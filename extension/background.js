@@ -62,7 +62,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         chrome.scripting.executeScript(
           {
             target: { tabId: tabId },
-            files: ["bmsCanvasHook.js"],
+            // Both main-world hooks: the mapper recorder and the Konva/frame
+            // reader. A tab injected with only one of them still answers —
+            // `capture()` degrades to "no mapper" rather than to no reply.
+            files: ["bmsMapperHook.js", "bmsCanvasHook.js"],
             world: "MAIN",
           },
           () => {

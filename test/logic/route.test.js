@@ -467,7 +467,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       /COOLDOWN_MS = 600/.test(contentSrc) && /if \(timer\) clearTimeout\(timer\)/.test(contentSrc));
 
     check("the worker injects into the main world",
-      /world: "MAIN"/.test(backgroundSrc) && /files: \["bmsCanvasHook\.js"\]/.test(backgroundSrc));
+      /world: "MAIN"/.test(backgroundSrc) &&
+        /files: \["bmsMapperHook\.js", "bmsCanvasHook\.js"\]/.test(backgroundSrc));
     check("the manifest allows scripting and loads the hook at document_start",
       (manifest.permissions || []).indexOf("scripting") >= 0 &&
         (manifest.content_scripts || []).some(
@@ -479,7 +480,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     check("the hook matches every bookmyshow page, not only seat layouts",
       !!hookScript && (hookScript.matches || []).some((m) => /bookmyshow\.com\/\*/.test(m)),
       hookScript && hookScript.matches);
-    check("the manifest version moved with the fix", manifest.version === "1.6.0", manifest.version);
+    check("the manifest version moved with the fix", manifest.version === "1.7.0", manifest.version);
 
     /* The parse body must declare every variable it assigns. `rows` was
        assigned without a declaration, which is a ReferenceError under strict
