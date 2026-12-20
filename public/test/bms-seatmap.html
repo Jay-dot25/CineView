@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>BookMyShow seat fixture</title>
+    <style>
+      :root { color-scheme: light; }
+      body {
+        margin: 0;
+        padding: 24px 16px 80px;
+        background: #f7f7f7;
+        color: #2b2b2b;
+        font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      h1 { font-size: 18px; margin: 0 0 4px; }
+      .venue { color: #6b6b6b; font-size: 12px; margin-bottom: 14px; }
+      .showtimes { display: flex; gap: 8px; margin-bottom: 16px; }
+      .time {
+        border: 1px solid #cfcfcf;
+        background: #fff;
+        border-radius: 3px;
+        padding: 6px 10px;
+        font: 600 11px/1.2 ui-sans-serif, sans-serif;
+        color: #333;
+        cursor: pointer;
+      }
+      .time.active { background: #f1c40f; border-color: #d4ac0d; color: #2b2b2b; }
+      .stage { display: flex; gap: 12px; align-items: flex-start; }
+      .map-wrap {
+        position: relative;
+        border: 1px solid #e2e2e2;
+        background: #fff;
+        padding: 8px;
+        border-radius: 3px;
+      }
+      .rail {
+        position: absolute;
+        left: -2px;
+        top: 8px;
+        width: 22px;
+        font: 600 9px/1 ui-sans-serif, sans-serif;
+        color: #777;
+      }
+      .rail span { position: absolute; left: 0; width: 100%; text-align: right; }
+      canvas { display: block; }
+      #minimap { border: 1px solid #dcdcdc; background: #f2f2f2; border-radius: 2px; }
+      .zoom { display: flex; gap: 4px; margin-top: 6px; }
+      .zoom button { width: 22px; height: 22px; border: 1px solid #cfcfcf; background: #fff; border-radius: 2px; }
+      .legend { display: flex; gap: 14px; font-size: 11px; color: #666; margin-top: 14px; }
+      .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+      .k-avail { background: #fff; border: 1px solid #1e965a; }
+      .k-sold { background: #cdcdcd; border: 1px solid #cdcdcd; }
+      .k-sel { background: #34a853; border: 1px solid #34a853; }
+      .login { margin-left: auto; }
+    </style>
+  </head>
+  <body>
+    <h1>Avengers: Doomsday (3D)(Telugu) - Telugu</h1>
+    <div class="venue">
+      <span>Capital Cinemas: Trendset Mall, Vijayawada</span>
+      <span>| Thu, 17 December, 2026</span>
+      <span>| 11:10 AM</span>
+      <button class="login">Login</button>
+    </div>
+
+    <div class="showtimes">
+      <button class="time" type="button">11:10 AM · SC 1 Christie 4K</button>
+      <button class="time active" type="button">11:10 AM · SC 3 Christie 4K</button>
+    </div>
+
+    <div class="stage">
+      <div class="map-wrap">
+        <div class="rail" id="rail"></div>
+        <canvas id="map" width="760" height="600"></canvas>
+        <div class="zoom"><button type="button">-</button><button type="button">+</button></div>
+      </div>
+      <canvas id="minimap" width="120" height="90"></canvas>
+    </div>
+
+    <div class="legend">
+      <span><i class="k-avail"></i>Available</span>
+      <span><i class="k-sold"></i>Sold</span>
+      <span><i class="k-sel"></i>Selected</span>
+    </div>
+
+    <script>
+      /*
+       * The room: Z, J, I, H, G, F, cross aisle, E, D, C, B, A, AA.
+       * Every seat prints its number, sold seats included, and the aisles are
+       * simply empty: no box, no number, nothing to mistake for a chair.
+       */
+      const SEAT = 16;
+      const PITCH = 19;
+      const GUTTER = 30;
+      const ROW_H = 20;
+
+      const ROWS = [
+        { label: "Z", wing: 0, blocks: [17], sold: [], tier: "₹330 3D GOLD" },
+        { label: "J", wing: 0, blocks: [6, 14, 5], sold: [3] },
+        { label: "I", wing: 0, blocks: [6, 14, 5], sold: [] },
+        { label: "H", wing: 0, blocks: [6, 14, 5], sold: [12] },
+        { label: "G", wing: 3, blocks: [3, 14, 5], sold: [], tier: "₹212 3D EXECUTIVE" },
+        { label: "F", wing: 3, blocks: [3, 14, 5], sold: [] },
+        { aisle: true },
+        { label: "E", wing: 3, blocks: [3, 14, 6], sold: [1] },
+        { label: "D", wing: 3, blocks: [3, 14, 6], sold: [] },
+        { label: "C", wing: 3, blocks: [3, 14, 6], sold: [] },
+        { label: "B", wing: 3, blocks: [3, 14, 6], sold: [] },
+        { label: "A", wing: 3, blocks: [3, 14, 6], sold: [] },
+        { label: "AA", wing: 3, blocks: [3, 14, 6], sold: [5, 6] },
+      ];
+
+      // Exposed for the logic test, which reads the room back without a canvas.
+      window.__BMS_ROWS__ = ROWS;
+      window.__BMS_BOXES__ = () => boxes;
+
+      const ctx = document.getElementById("map").getContext("2d");
+      const rail = document.getElementById("rail");
+      const chosen = new Set();
+
+      /** Where each seat sits, so a click can toggle it the way BMS does. */
+      const boxes = [];
+
+      function styleFor(row, number) {
+        if (chosen.has(row + "-" + number)) {
+          return { fill: "#34a853", stroke: "#34a853", text: "#ffffff" };
+        }
+        if ((ROWS.find((r) => r.label === row) || {}).sold?.includes(number)) {
+          return { fill: "#cdcdcd", stroke: "#cdcdcd", text: "#f5f5f5" };
+        }
+        return { fill: "#ffffff", stroke: "#1e965a", text: "#3c3c3c" };
+      }
+
+      function draw() {
+        boxes.length = 0;
+        ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+        ctx.fillStyle = "#fafafa";
+        ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+        rail.textContent = "";
+
+        let y = 20;
+        ROWS.forEach((row) => {
+          if (row.tier) {
+            ctx.fillStyle = "#2b2b2b";
+            ctx.font = "700 10px sans-serif";
+            ctx.fillText(row.tier, 8, y + 8);
+            y += 20;
+          }
+          if (row.aisle) {
+            y += ROW_H;
+            return;
+          }
+
+          const label = document.createElement("span");
+          label.textContent = row.label;
+          label.style.top = y + "px";
+          rail.appendChild(label);
+
+          ctx.fillStyle = "#777";
+          ctx.font = "600 9px sans-serif";
+          ctx.fillText(row.label, 8, y + SEAT * 0.72);
+
+          let col = row.wing;
+          let number = 0;
+          row.blocks.forEach((count, bi) => {
+            for (let k = 0; k < count; k++) {
+              number += 1;
+              const x = GUTTER + col * PITCH;
+              const st = styleFor(row.label, number);
+              ctx.fillStyle = st.fill;
+              ctx.strokeStyle = st.stroke;
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.roundRect(x, y, SEAT, SEAT, 2);
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = st.text;
+              ctx.font = "600 7px sans-serif";
+              ctx.fillText(String(number), x + 5, y + SEAT * 0.7);
+              boxes.push({ x: x, y: y, w: SEAT, h: SEAT, row: row.label, number: number });
+              col += 1;
+            }
+            if (bi < row.blocks.length - 1) col += 2;
+          });
+          y += ROW_H;
+        });
+
+        ctx.fillStyle = "#666";
+        ctx.font = "600 9px sans-serif";
+        ctx.fillText("All eyes this way please", ctx.canvas.width / 2 - 50, y + 24);
+
+        // The minimap: the same room in grey, with no numbers at all.
+        const mini = document.getElementById("minimap").getContext("2d");
+        mini.clearRect(0, 0, 120, 90);
+        mini.fillStyle = "#ededed";
+        mini.fillRect(0, 0, 120, 90);
+        ROWS.forEach((row, i) => {
+          if (row.aisle) return;
+          mini.fillStyle = "#bdbdbd";
+          mini.fillRect(10, 6 + i * 6, 100, 3);
+        });
+      }
+
+      // Clicking a seat toggles it, exactly as the real page does: the canvas is
+      // the only handler, and the repaint carries the new fill.
+      document.getElementById("map").addEventListener("click", (ev) => {
+        const rect = ev.currentTarget.getBoundingClientRect();
+        const px = ev.clientX - rect.left;
+        const py = ev.clientY - rect.top;
+        for (const b of boxes) {
+          if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) {
+            const key = b.row + "-" + b.number;
+            if (chosen.has(key)) chosen.delete(key);
+            else chosen.add(key);
+            draw();
+            return;
+          }
+        }
+      });
+
+      draw();
+    </script>
+  </body>
+</html>

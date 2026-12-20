@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { SCREEN, SCREEN_CENTER } from "@/config/theatreConfig";
-import { useTheatreStore } from "@/store/useTheatreStore";
+import { useBookingStore } from "@/store/useBookingStore";
+import { getMovie } from "@/data/vijayawadaData";
+import { scaledScreen } from "@/config/theatreGeometry";
 
 const PUBLIC_SAMPLE =
   "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4";
@@ -89,8 +90,25 @@ export default function Screen3D() {
   const [useVideo, setUseVideo] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
 
-  const playing = useTheatreStore((s) => s.trailerPlaying);
-  const muted = useTheatreStore((s) => s.trailerMuted);
+  const layout = useBookingStore((s) => s.screening?.layout ?? null);
+  const screenScale = useBookingStore((s) => s.screenScale);
+  const movieId = useBookingStore((s) => s.screening?.showtime.movieId);
+  // One definition of "the screen right now": the scale multiplier with the
+  // room-width cap applied, height always following the 2.39:1 image.
+  const active = layout ? scaledScreen(layout, screenScale) : null;
+  const SCREEN = layout && active
+    ? {
+        width: active.width,
+        height: active.height,
+        z: layout.screenZ,
+      }
+    : null;
+  // The screen grows upward from the fixed stage line as it is resized.
+  const SCREEN_CENTER = {
+    y: active ? active.center.y : 4,
+  };
+  const playing = useBookingStore((s) => s.trailerPlaying);
+  const muted = useBookingStore((s) => s.trailerMuted);
   const lightRef = useRef<THREE.PointLight>(null);
 
   // Attempt local trailer, then a public sample, else fall back to canvas.
@@ -145,6 +163,7 @@ export default function Screen3D() {
   const map = useVideo && videoReady && videoTex ? videoTex : canvasTex;
 
   return (
+    SCREEN && (
     <group position={[0, SCREEN_CENTER.y, SCREEN.z]}>
       {/* Dark frame around the screen */}
       <mesh position={[0, 0, -0.06]}>
@@ -168,5 +187,6 @@ export default function Screen3D() {
         decay={2}
       />
     </group>
+    )
   );
 }
