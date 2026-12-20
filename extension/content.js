@@ -819,7 +819,7 @@
     var iframe = document.createElement("iframe");
     iframe.className = "cineview-iframe";
     iframe.title = "CineView 3D seat map";
-    iframe.allow = "autoplay; fullscreen";
+    iframe.allow = "autoplay; fullscreen; encrypted-media";
     panel.appendChild(iframe);
 
     var loader = document.createElement("div");
