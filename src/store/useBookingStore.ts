@@ -20,6 +20,11 @@ import {
   scoreAllSeats,
 } from "@/utils/seatScoring";
 import { postSeats } from "@/lib/seatApi";
+import {
+  DEFAULT_TRAILER_URL,
+  extractYouTubeId,
+  type TrailerResult,
+} from "@/utils/trailerResolver";
 
 export const MAX_SEATS = 8;
 
@@ -176,6 +181,14 @@ interface BookingState {
   screenScale: number;
   trailerPlaying: boolean;
   trailerMuted: boolean;
+  /** Active trailer for the 3D screen, resolved through /api/trailer. */
+  trailer: TrailerResult | null;
+  /** HUD chip: "Trailer · TMDB" / "Trailer · YouTube" / "Default Reel" … */
+  trailerLabel: string;
+  /** Raw user paste (YouTube URL or id) previewing a custom trailer. */
+  trailerOverride: string;
+  /** Dedupe key so inventory refreshes never re-spend API quotas. */
+  trailerQueryKey: string | null;
   recommendMode: RecommendMode;
   recommendation: { ids: string[]; reason: string } | null;
   compareOpen: boolean;
@@ -206,6 +219,10 @@ interface BookingState {
   setHovered: (id: string | null) => void;
   toggleTrailerPlay: () => void;
   toggleTrailerMute: () => void;
+  /** Re-resolve the trailer for the current movie (idempotent per key). */
+  syncTrailer: () => void;
+  /** Preview a pasted YouTube URL/id on the 3D screen ("" clears it). */
+  setTrailerOverride: (value: string) => void;
   toggleCompare: () => void;
 
   openBooking: () => Promise<void>;
@@ -229,6 +246,10 @@ export const useBookingStore = create<BookingState>((set, get) => ({
   screenScale: 1,
   trailerPlaying: true,
   trailerMuted: true,
+  trailer: null,
+  trailerLabel: "Default Reel",
+  trailerOverride: "",
+  trailerQueryKey: null,
   recommendMode: "bestOverall",
   recommendation: null,
   compareOpen: false,
@@ -259,6 +280,8 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       recommendation: null,
       booking: { phase: "idle", ticket: null },
     });
+    // A new showtime is a new movie: resolve its matching trailer.
+    get().syncTrailer();
   },
 
   /**
@@ -349,6 +372,9 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       recommendation: null,
       booking: { phase: "idle", ticket: null },
     });
+    // Standalone and /embed layouts both land here: fetch the movie's
+    // trailer as soon as a genuinely new map is on screen.
+    get().syncTrailer();
   },
 
   setSeatsStatus: (statuses) =>
@@ -613,6 +639,82 @@ export const useBookingStore = create<BookingState>((set, get) => ({
   setHovered: (id) => set({ hoveredSeatId: id }),
   toggleTrailerPlay: () => set((s) => ({ trailerPlaying: !s.trailerPlaying })),
   toggleTrailerMute: () => set((s) => ({ trailerMuted: !s.trailerMuted })),
+
+  /**
+   * Resolve the trailer that matches the movie now on screen.
+   *
+   * Keyed by `title + sourceUrl + override`, so inventory polls and
+   * same-movie refreshes are no-ops: one network call (and one set of API
+   * quotas) per movie, not per refresh. A pasted YouTube override applies
+   * instantly without touching the network; any failure falls back to the
+   * built-in reel so the screen never goes blank.
+   */
+  syncTrailer: () => {
+    const s = get();
+    const screening = s.screening;
+    if (!screening) return;
+    const movie = getMovie(screening.showtime.movieId);
+    const rawTitle =
+      screening.embed?.movieTitle || movie?.title || screening.showtime.screenName || "";
+    const sourceUrl = screening.embed?.sourceUrl;
+    const key = `${rawTitle}\u0000${sourceUrl ?? ""}\u0000${s.trailerOverride}`;
+    if (key === s.trailerQueryKey) return;
+    set({ trailerQueryKey: key });
+
+    // Manual override: an instantly applied YouTube preview, no network.
+    if (s.trailerOverride) {
+      const id = extractYouTubeId(s.trailerOverride);
+      if (id) {
+        set({
+          trailer: { kind: "youtube", videoId: id, title: rawTitle, source: "youtube" },
+          trailerLabel: "Trailer · Custom",
+        });
+        return;
+      }
+      // Unparseable paste — fall through to the normal lookup.
+    }
+
+    const applyFallback = () => {
+      if (get().trailerQueryKey !== key) return;
+      set({
+        trailer: {
+          kind: "mp4",
+          url: movie?.trailerUrl || DEFAULT_TRAILER_URL,
+          title: rawTitle,
+          source: "fallback",
+        },
+        trailerLabel: "Default Reel",
+      });
+    };
+
+    fetch(
+      `/api/trailer?title=${encodeURIComponent(rawTitle)}&url=${encodeURIComponent(sourceUrl ?? "")}`
+    )
+      .then((r) => r.json())
+      .then((t: TrailerResult) => {
+        if (get().trailerQueryKey !== key) return;
+        if (t.kind === "mp4") {
+          // The API's plain fallback is the local default reel; the built-in
+          // catalogue has a per-movie sample, which is the better default.
+          const url = t.source === "fallback" && movie?.trailerUrl ? movie.trailerUrl : t.url;
+          set({
+            trailer: { ...t, url },
+            trailerLabel: t.source === "registry" ? "Trailer · Pinned" : "Default Reel",
+          });
+        } else {
+          set({
+            trailer: t,
+            trailerLabel: t.source === "tmdb" ? "Trailer · TMDB" : "Trailer · YouTube",
+          });
+        }
+      })
+      .catch(applyFallback);
+  },
+
+  setTrailerOverride: (value) => {
+    set({ trailerOverride: value });
+    get().syncTrailer();
+  },
   toggleCompare: () => set((s) => ({ compareOpen: !s.compareOpen })),
 
   openBooking: async () => {

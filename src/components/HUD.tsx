@@ -267,6 +267,7 @@ export default function HUD() {
               onChange={setScreenScale}
               className="mt-2 border-t border-ink-700 pt-2"
             />
+            <TrailerControls className="mt-2" />
             {focusedSeat && (
               <div className="mt-2 border-t border-ink-700 pt-2">
                 <div className="flex items-baseline justify-between gap-2">
@@ -346,6 +347,7 @@ export default function HUD() {
               onChange={setScreenScale}
               className="mt-2 border-t border-ink-700 pt-2"
             />
+            <TrailerControls className="mt-2" />
           </div>
 
           {focusedSeat && (
@@ -494,6 +496,77 @@ export default function HUD() {
  * fine-tune slider. Everything downstream — screen mesh, bounce light,
  * Seat Quality Score — follows the value while it moves.
  */
+/**
+ * Trailer chip + manual override, parked next to Screen Size: the active
+ * source ("Trailer · TMDB", "Trailer · YouTube", "Default Reel"), the
+ * Muted/Unmuted toggle that reaches both an mp4 and a YouTube iframe, and
+ * a paste box for previewing any YouTube URL or id on the 3D screen.
+ */
+function TrailerControls({ className = "" }: { className?: string }) {
+  const label = useBookingStore((s) => s.trailerLabel);
+  const muted = useBookingStore((s) => s.trailerMuted);
+  const toggleMute = useBookingStore((s) => s.toggleTrailerMute);
+  const override = useBookingStore((s) => s.trailerOverride);
+  const setOverride = useBookingStore((s) => s.setTrailerOverride);
+  const [draft, setDraft] = useState(override);
+
+  const apply = () => setOverride(draft.trim());
+
+  return (
+    <div className={className}>
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-slate-500">
+          Trailer
+        </p>
+        <span
+          className="truncate font-mono text-[9px] text-slate-300"
+          title={label}
+        >
+          {label}
+        </span>
+      </div>
+      <div className="mt-1 flex gap-1">
+        <button
+          type="button"
+          onClick={toggleMute}
+          title={muted ? "Unmute trailer" : "Mute trailer"}
+          aria-pressed={muted}
+          className="shrink-0 rounded-sm border border-ink-600 px-1.5 py-1 font-mono text-[9px] uppercase tracking-wide text-slate-300 transition-colors duration-100 hover:border-ink-500 hover:text-paper-50"
+        >
+          {muted ? "Muted" : "Unmuted"}
+        </button>
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              apply();
+            }
+          }}
+          onBlur={apply}
+          placeholder="YouTube URL or ID ⏎"
+          aria-label="Preview a custom YouTube trailer"
+          className="min-w-0 flex-1 rounded-sm border border-ink-600 bg-ink-900 px-1.5 py-1 font-mono text-[10px] text-paper-50 placeholder:text-slate-600 focus:border-ink-500 focus:outline-none"
+        />
+        {override && (
+          <button
+            type="button"
+            onClick={() => {
+              setDraft("");
+              setOverride("");
+            }}
+            title="Clear the custom trailer"
+            className="shrink-0 rounded-sm border border-ink-600 px-1.5 py-1 font-mono text-[9px] uppercase tracking-wide text-slate-300 transition-colors duration-100 hover:border-ink-500 hover:text-paper-50"
+          >
+            ✕
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ScreenSizeControl({
   scale,
   onChange,
