@@ -190,7 +190,7 @@ export default function HUD() {
           Under 768px the only permanent controls are the three camera modes
           and one toggler. Recommendations live inside the drawer, so the 3D
           auditorium keeps the middle of a phone screen to itself. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 px-2 pt-2 md:hidden">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-30 px-2 pt-2 md:hidden">
         <div className="pointer-events-auto flex items-stretch gap-1 rounded-md border border-ink-700 bg-ink-900/95 p-1">
           <div className="flex flex-1 overflow-hidden rounded-sm border border-ink-600">
             {MODES.map((m) => (
@@ -291,7 +291,7 @@ export default function HUD() {
       </div>
 
       {/* ---------------- Top-left controls: camera + recommendation -------- */}
-      <div className="pointer-events-none absolute left-2 top-2 z-10 hidden w-[232px] max-w-[calc(100%-1rem)] md:block">
+      <div className="pointer-events-none absolute left-2 top-2 z-30 hidden w-[232px] max-w-[calc(100%-1rem)] md:block">
         <div className="pointer-events-auto rounded-md border border-ink-700 bg-ink-900/95">
           <div className="flex border-b border-ink-700">
             {MODES.map((m) => (
@@ -380,7 +380,7 @@ export default function HUD() {
       </div>
 
       {/* ---------------- Bottom: selection + checkout ---------------------- */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-2 pb-2 sm:px-3 sm:pb-3">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 px-2 pb-2 sm:px-3 sm:pb-3">
         <div className="pointer-events-auto mx-auto max-w-4xl rounded-md border border-ink-700 bg-ink-900/95">
           {/* selected seat chips */}
           {summary.count > 0 && (
