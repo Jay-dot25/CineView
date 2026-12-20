@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
+import { youtubeScreenMetrics } from "../utils/youtubeScreen";
 import * as THREE from "three";
 import { useBookingStore } from "@/store/useBookingStore";
 import { scaledScreen } from "@/config/theatreGeometry";
@@ -15,8 +16,9 @@ const YT_ORIGIN = "https://www.youtube.com";
 
 /**
  * A YouTube trailer drawn on the 3D screen: a perspective-aligned iframe
- * sized to the exact W × H picture, transformed into the screen plane
- * (z = 0, y = Zc) and depth-occluded so seats in front still block it.
+ * sized to the exact W × H picture and transformed onto the screen plane
+ * (z = 0, y = Zc). No WebGL occlusion (the canvas has no alpha backdrop), so
+ * the HUD's layers are ordered explicitly above it via `zIndexRange`.
  * `pointer-events: none` keeps orbit drag, Seat View look-around and seat
  * clicks on the canvas itself; playback/mute reach the player through
  * IFrame API `postMessage` commands — no reload, no controls.
@@ -24,28 +26,27 @@ const YT_ORIGIN = "https://www.youtube.com";
 function YoutubeScreen({
   videoId,
   width,
-  height,
   centerY,
   muted,
   playing,
 }: {
   videoId: string;
   width: number;
-  height: number;
   centerY: number;
   muted: boolean;
   playing: boolean;
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  // Design size in CSS pixels; `scale` maps it onto the world-space width,
-  // so a screenScale change re-scales the whole plane smoothly.
-  const PX = 1024;
-  const py = Math.max(1, Math.round((PX * height) / width));
-  const scale = width / PX;
-  const src =
-    `https://www.youtube.com/embed/${videoId}` +
-    `?autoplay=1&mute=1&loop=1&playlist=${videoId}` +
-    `&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1`;
+  // Crisp fixed-pixel box (956 × 400 CSS px = the scope's 2.39:1 image)
+  // carried by <Html transform> at the distanceFactor that makes it span the
+  // ACTIVE screen W × H exactly — at every hall size and every screenScale
+  // (0.8–1.3), never a tiny speck. Occlusion is intentionally NOT requested:
+  // with no alpha backdrop behind the canvas, `occlude="blending"` punches a
+  // black screen-cut hole through the image (and its side effect disables
+  // pointer events on the whole canvas, killing Seat View drags), so the
+  // trailer simply layers above the WebGL view instead.
+  const { iframeWidth, iframeHeight, distanceFactor } = youtubeScreenMetrics(width);
+  const src = `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&loop=1&playlist=${videoId}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1`;
 
   const command = (func: string) => {
     iframeRef.current?.contentWindow?.postMessage(
@@ -65,31 +66,44 @@ function YoutubeScreen({
   }, [playing, videoId]);
 
   return (
-    <Html
-      transform
-      occlude="blending"
-      position={[0, 0, 0.012]}
-      scale={scale}
-      center
-      style={{ pointerEvents: "none" }}
-    >
-      <iframe
-        key={videoId}
-        ref={iframeRef}
-        title="Trailer"
-        src={src}
-        width={PX}
-        height={py}
-        allow="autoplay; encrypted-media; fullscreen"
-        tabIndex={-1}
+    <>
+      <Html
+        transform
+        /* drei's default zIndexRange tops out at 16 777 214 — far above the
+           HUD's layers — which buried the floating bar under the screen's
+           DOM. Keep the screen just above the canvas, well under the HUD. */
+        zIndexRange={[1, 5]}
+        distanceFactor={distanceFactor}
+        position={[0, centerY, 0.01]}
+        pointerEvents="none"
+        wrapperClass="pointer-events-none"
         style={{
-          border: 0,
-          display: "block",
-          background: "#000",
+          width: iframeWidth,
+          height: iframeHeight,
           pointerEvents: "none",
+          overflow: "hidden",
         }}
+      >
+        <iframe
+          key={videoId}
+          ref={iframeRef}
+          title="Trailer"
+          src={src}
+          width="100%"
+          height="100%"
+          allow="autoplay; encrypted-media; fullscreen"
+          style={{ width: "100%", height: "100%", border: "0", pointerEvents: "none" }}
+        />
+      </Html>
+      {/** Soft glow so the trailer lights the hall in every mode. */}
+      <pointLight
+        position={[0, centerY, 1.5]}
+        color="#a8c7ff"
+        intensity={3}
+        distance={24}
+        decay={2}
       />
-    </Html>
+    </>
   );
 }
 
@@ -269,7 +283,7 @@ export default function Screen3D() {
     SCREEN && (
     <group position={[0, SCREEN_CENTER.y, SCREEN.z]}>
       {/* Dark frame around the screen */}
-      <mesh position={[0, 0, -0.06]}>
+      <mesh position={[0, 0, -0.02]}>
         <planeGeometry args={[SCREEN.width + 1.2, SCREEN.height + 1.2]} />
         <meshStandardMaterial color="#04060c" roughness={1} side={2} />
       </mesh>
@@ -292,7 +306,6 @@ export default function Screen3D() {
         <YoutubeScreen
           videoId={youtubeId}
           width={SCREEN.width}
-          height={SCREEN.height}
           centerY={0}
           muted={muted}
           playing={playing}

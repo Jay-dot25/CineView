@@ -4,6 +4,13 @@ import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { useBookingStore } from "@/store/useBookingStore";
+import {
+  SEAT_VIEW_FOV,
+  dragSeatLook,
+  isLookDrag,
+  resetSeatLook,
+  seatGazeEuler,
+} from "@/utils/seatLook";
 import { eyePosition } from "@/utils/seatScoring";
 import { scaledScreen } from "@/config/theatreGeometry";
 import type { GridLayout } from "@/types";
@@ -150,16 +157,20 @@ export default function CameraRig() {
   useEffect(() => {
     if (lastFocus.current === focusedSeatId) return;
     lastFocus.current = focusedSeatId;
-    fp.current.yaw = 0;
-    fp.current.pitch = 0;
+    // Selecting a different seat re-aims at the screen — the ONLY event that
+    // clears a user's drag offsets (nothing in useFrame ever snaps them back).
+    const reset = resetSeatLook();
+    fp.current.yaw = reset.yaw;
+    fp.current.pitch = reset.pitch;
   }, [focusedSeatId]);
 
   const lastMode = useRef(mode);
   useEffect(() => {
     if (lastMode.current === mode) return;
     lastMode.current = mode;
-    fp.current.yaw = 0;
-    fp.current.pitch = 0;
+    const reset = resetSeatLook();
+    fp.current.yaw = reset.yaw;
+    fp.current.pitch = reset.pitch;
   }, [mode]);
 
   /**
@@ -244,8 +255,11 @@ export default function CameraRig() {
     let lastX = 0;
     let lastY = 0;
 
+    let travel = 0; // pointer travel since pointerdown (px)
+
     const down = (e: PointerEvent) => {
       dragging = true;
+      travel = 0;
       lastX = e.clientX;
       lastY = e.clientY;
     };
@@ -258,10 +272,18 @@ export default function CameraRig() {
       const dy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
+      travel += Math.hypot(dx, dy);
+      // Sub-threshold pointer travel is a click, not a look: selecting
+      // another 3D seat must never nudge the camera.
+      if (!isLookDrag(travel)) return;
       const m = useBookingStore.getState().cameraMode;
       if (m === "firstPerson") {
-        fp.current.yaw = clamp(fp.current.yaw - dx * 0.005, -1.1, 1.1);
-        fp.current.pitch = clamp(fp.current.pitch - dy * 0.004, -0.6, 0.6);
+        // Drag rotates the gaze around the viewer's own eye: ±110° yaw,
+        // −40°…+50° pitch (clamped in the seat-look module). Offsets persist
+        // across frames — only a new seat selection or a double-click resets.
+        const next = dragSeatLook(fp.current, dx, dy);
+        fp.current.yaw = next.yaw;
+        fp.current.pitch = next.pitch;
       } else if (m === "side") {
         const o = side.current;
         o.theta = clamp(o.theta - dx * 0.005, Math.PI / 2 - 0.5, Math.PI / 2 + 0.5);
@@ -273,13 +295,23 @@ export default function CameraRig() {
       }
     };
 
+    // Double-click snaps the gaze straight back at the screen.
+    const dbl = () => {
+      const reset = resetSeatLook();
+      fp.current.yaw = reset.yaw;
+      fp.current.pitch = reset.pitch;
+    };
     el.addEventListener("pointerdown", down);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
     window.addEventListener("pointermove", move);
+    window.addEventListener("dblclick", dbl);
     return () => {
       el.removeEventListener("pointerdown", down);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
       window.removeEventListener("pointermove", move);
+      window.removeEventListener("dblclick", dbl);
     };
   }, [gl]);
 
@@ -311,12 +343,12 @@ export default function CameraRig() {
         c.y - eye.y,
         c.z - eye.z
       ).normalize();
-      const euler = new THREE.Euler(fp.current.pitch, fp.current.yaw, 0, "YXZ");
-      fwd.applyEuler(euler);
+      const gaze = seatGazeEuler(fp.current);
+      fwd.applyEuler(new THREE.Euler(gaze.x, gaze.y, gaze.z, gaze.order));
       targetLook.current.copy(targetPos.current).add(fwd);
       // A natural seated lens (~52°), not the wide establishing lens: the
       // screen should read at a human scale from the chair.
-      targetFov = 52;
+      targetFov = SEAT_VIEW_FOV;
     } else if (m === "side") {
       targetPos.current.set(
         f.look.x +

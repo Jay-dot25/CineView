@@ -89,25 +89,31 @@ function TouchGuard() {
 
 export default function SceneCanvas() {
   return (
-    <Canvas
-      shadows
-      dpr={[1, 2]}
-      gl={{
-        antialias: true,
-        toneMapping: THREE.ACESFilmicToneMapping,
-        toneMappingExposure: 1.05,
-      }}
-      camera={{ position: [0, 16, 30], fov: 45, near: 0.1, far: 200 }}
-    >
-      <color attach="background" args={["#0e0f11"]} />
-      <RoomAtmosphere />
-      <StudioEnvironment />
+    // Own stacking layer (z-0 + isolate): drei's transformed <Html> screen
+    // lives inside this subtree, so its zIndexRange [1, 5] can only order it
+    // against the canvas itself — the HUD (z-30, a sibling above) always wins
+    // and the floating bar can never be buried under the screen's DOM again.
+    <div className="relative isolate z-0 h-full overflow-hidden">
+      <Canvas
+        shadows
+        dpr={[1, 2]}
+        gl={{
+          antialias: true,
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.05,
+        }}
+        camera={{ position: [0, 16, 30], fov: 45, near: 0.1, far: 200 }}
+      >
+        <color attach="background" args={["#0e0f11"]} />
+        <RoomAtmosphere />
+        <StudioEnvironment />
 
-      <CinemaEnvironment />
-      <Screen3D />
-      <Seats3D />
-      <CameraRig />
-      <TouchGuard />
-    </Canvas>
+        <CinemaEnvironment />
+        <Screen3D />
+        <Seats3D />
+        <CameraRig />
+        <TouchGuard />
+      </Canvas>
+    </div>
   );
 }
