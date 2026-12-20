@@ -1,10 +1,23 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "CineView 3D — Screen 1 (IMAX / Dolby)",
+  title: {
+    default: "CineView: seat maps in 3D for Vijayawada cinemas",
+    template: "%s | CineView",
+  },
   description:
-    "Turn a 2D cinema seating map into a real-time 3D auditorium. Sit in any seat, look around, and compare seat quality before booking.",
+    "Compare seats at Capital Cinemas, INOX LEPL Icon and Cinepolis PVP Square in Vijayawada, Andhra Pradesh. Every 3D hall is rebuilt from the exact 2D seat map so you can sit in a seat before you pay.",
+  applicationName: "CineView",
+  robots: { index: true, follow: true },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#111214",
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 5,
+  userScalable: true,
 };
 
 export default function RootLayout({
@@ -13,8 +26,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
-      <body>{children}</body>
+    /* Browser extensions inject attributes into <html> and <body> before React
+       hydrates (Grammarly's `data-new-gr-c-s-check-loaded`, for one), and Next
+       then reports a hydration mismatch it cannot fix. The mismatch is not ours
+       and is harmless, so it is silenced at the two elements that receive it. */
+    <html lang="en" suppressHydrationWarning>
+      <body suppressHydrationWarning>{children}</body>
     </html>
   );
 }

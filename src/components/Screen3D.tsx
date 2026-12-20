@@ -2,12 +2,110 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
+import { Html } from "@react-three/drei";
+import { youtubeScreenMetrics } from "../utils/youtubeScreen";
 import * as THREE from "three";
-import { SCREEN, SCREEN_CENTER } from "@/config/theatreConfig";
-import { useTheatreStore } from "@/store/useTheatreStore";
+import { useBookingStore } from "@/store/useBookingStore";
+import { scaledScreen } from "@/config/theatreGeometry";
 
 const PUBLIC_SAMPLE =
   "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4";
+
+/** YouTube IFrame API commands travel to this exact origin. */
+const YT_ORIGIN = "https://www.youtube.com";
+
+/**
+ * A YouTube trailer drawn on the 3D screen: a perspective-aligned iframe
+ * sized to the exact W × H picture and transformed onto the screen plane
+ * (z = 0, y = Zc). No WebGL occlusion (the canvas has no alpha backdrop), so
+ * the HUD's layers are ordered explicitly above it via `zIndexRange`.
+ * `pointer-events: none` keeps orbit drag, Seat View look-around and seat
+ * clicks on the canvas itself; playback/mute reach the player through
+ * IFrame API `postMessage` commands — no reload, no controls.
+ */
+function YoutubeScreen({
+  videoId,
+  width,
+  centerY,
+  muted,
+  playing,
+}: {
+  videoId: string;
+  width: number;
+  centerY: number;
+  muted: boolean;
+  playing: boolean;
+}) {
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  // Crisp fixed-pixel box (956 × 400 CSS px = the scope's 2.39:1 image)
+  // carried by <Html transform> at the distanceFactor that makes it span the
+  // ACTIVE screen W × H exactly — at every hall size and every screenScale
+  // (0.8–1.3), never a tiny speck. Occlusion is intentionally NOT requested:
+  // with no alpha backdrop behind the canvas, `occlude="blending"` punches a
+  // black screen-cut hole through the image (and its side effect disables
+  // pointer events on the whole canvas, killing Seat View drags), so the
+  // trailer simply layers above the WebGL view instead.
+  const { iframeWidth, iframeHeight, distanceFactor } = youtubeScreenMetrics(width);
+  const src = `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&loop=1&playlist=${videoId}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1`;
+
+  const command = (func: string) => {
+    iframeRef.current?.contentWindow?.postMessage(
+      JSON.stringify({ event: "command", func, args: [], id: 1 }),
+      YT_ORIGIN
+    );
+  };
+
+  useEffect(() => {
+    command(muted ? "mute" : "unMute");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [muted, videoId]);
+
+  useEffect(() => {
+    command(playing ? "playVideo" : "pauseVideo");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, videoId]);
+
+  return (
+    <>
+      <Html
+        transform
+        /* drei's default zIndexRange tops out at 16 777 214 — far above the
+           HUD's layers — which buried the floating bar under the screen's
+           DOM. Keep the screen just above the canvas, well under the HUD. */
+        zIndexRange={[1, 5]}
+        distanceFactor={distanceFactor}
+        position={[0, centerY, 0.01]}
+        pointerEvents="none"
+        wrapperClass="pointer-events-none"
+        style={{
+          width: iframeWidth,
+          height: iframeHeight,
+          pointerEvents: "none",
+          overflow: "hidden",
+        }}
+      >
+        <iframe
+          key={videoId}
+          ref={iframeRef}
+          title="Trailer"
+          src={src}
+          width="100%"
+          height="100%"
+          allow="autoplay; encrypted-media; fullscreen"
+          style={{ width: "100%", height: "100%", border: "0", pointerEvents: "none" }}
+        />
+      </Html>
+      {/** Soft glow so the trailer lights the hall in every mode. */}
+      <pointLight
+        position={[0, centerY, 1.5]}
+        color="#a8c7ff"
+        intensity={3}
+        distance={24}
+        decay={2}
+      />
+    </>
+  );
+}
 
 /** Draw a self-contained animated "trailer" so the screen is never blank. */
 function drawCanvas(canvas: HTMLCanvasElement, t: number) {
@@ -54,6 +152,14 @@ function drawCanvas(canvas: HTMLCanvasElement, t: number) {
 }
 
 export default function Screen3D() {
+  const trailer = useBookingStore((s) => s.trailer);
+  const youtubeId = trailer?.kind === "youtube" ? trailer.videoId : null;
+  // The picture source: the resolved mp4 (registry / fallback / the
+  // catalogue's per-movie sample) or the built-in default reel while the
+  // lookup is still in flight — the screen is never blank.
+  const mp4Url =
+    trailer?.kind === "mp4" ? trailer.url : "/trailer.mp4";
+
   const video = useMemo(() => {
     if (typeof document === "undefined") return null;
     const v = document.createElement("video");
@@ -61,10 +167,10 @@ export default function Screen3D() {
     v.loop = true;
     v.muted = true;
     v.playsInline = true;
-    v.src = "/trailer.mp4";
+    v.src = mp4Url;
     v.load();
     return v;
-  }, []);
+  }, [mp4Url]);
 
   const canvas = useMemo(() => {
     const c = document.createElement("canvas");
@@ -89,13 +195,38 @@ export default function Screen3D() {
   const [useVideo, setUseVideo] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
 
-  const playing = useTheatreStore((s) => s.trailerPlaying);
-  const muted = useTheatreStore((s) => s.trailerMuted);
+  // A new source means a new element: forget the previous element's state
+  // before its listeners attach, or a stale "ready" would show a black plane.
+  useEffect(() => {
+    setUseVideo(false);
+    setVideoReady(false);
+  }, [video]);
+
+  const layout = useBookingStore((s) => s.screening?.layout ?? null);
+  const screenScale = useBookingStore((s) => s.screenScale);
+  // One definition of "the screen right now": the scale multiplier with the
+  // room-width cap applied, height always following the 2.39:1 image.
+  const active = layout ? scaledScreen(layout, screenScale) : null;
+  const SCREEN = layout && active
+    ? {
+        width: active.width,
+        height: active.height,
+        z: layout.screenZ,
+      }
+    : null;
+  // The screen grows upward from the fixed stage line as it is resized.
+  const SCREEN_CENTER = {
+    y: active ? active.center.y : 4,
+  };
+  const playing = useBookingStore((s) => s.trailerPlaying);
+  const muted = useBookingStore((s) => s.trailerMuted);
   const lightRef = useRef<THREE.PointLight>(null);
 
   // Attempt local trailer, then a public sample, else fall back to canvas.
+  // While a YouTube trailer owns the screen the mp4 stays parked — no
+  // wasted bandwidth, no competing audio path.
   useEffect(() => {
-    if (!video) return;
+    if (!video || youtubeId) return;
     let triedPublic = false;
     const onCanPlay = () => {
       setVideoReady(true);
@@ -118,14 +249,14 @@ export default function Screen3D() {
       video.removeEventListener("canplay", onCanPlay);
       video.removeEventListener("error", onError);
     };
-  }, [video]);
+  }, [video, youtubeId]);
 
   // Apply HUD play/pause + mute to the video element.
   useEffect(() => {
-    if (!video || !useVideo || !videoReady) return;
+    if (!video || youtubeId || !useVideo || !videoReady) return;
     if (playing) video.play().catch(() => {});
     else video.pause();
-  }, [playing, useVideo, videoReady, video]);
+  }, [playing, useVideo, videoReady, video, youtubeId]);
 
   useEffect(() => {
     if (video) video.muted = muted;
@@ -134,9 +265,13 @@ export default function Screen3D() {
   useFrame((state) => {
     const t = state.clock.elapsedTime;
     if (lightRef.current) {
-      lightRef.current.intensity = 22 + Math.sin(t * 2.5) * 4;
+      // The screen bounce breathes with the picture: a little lower and
+      // calmer behind a YouTube embed, which carries its own glow.
+      const base = youtubeId ? 12 : 22;
+      const amp = youtubeId ? 3 : 4;
+      lightRef.current.intensity = base + Math.sin(t * 2.5) * amp;
     }
-    if (!(useVideo && videoReady)) {
+    if (!youtubeId && !(useVideo && videoReady)) {
       drawCanvas(canvas, t);
       canvasTex.needsUpdate = true;
     }
@@ -145,18 +280,37 @@ export default function Screen3D() {
   const map = useVideo && videoReady && videoTex ? videoTex : canvasTex;
 
   return (
+    SCREEN && (
     <group position={[0, SCREEN_CENTER.y, SCREEN.z]}>
       {/* Dark frame around the screen */}
-      <mesh position={[0, 0, -0.06]}>
+      <mesh position={[0, 0, -0.02]}>
         <planeGeometry args={[SCREEN.width + 1.2, SCREEN.height + 1.2]} />
         <meshStandardMaterial color="#04060c" roughness={1} side={2} />
       </mesh>
 
-      {/* The screen itself */}
-      <mesh>
-        <planeGeometry args={[SCREEN.width, SCREEN.height]} />
-        <meshBasicMaterial map={map} toneMapped={false} />
-      </mesh>
+      {/* The screen itself. With a YouTube trailer the plane goes matte
+          black — the perspective-aligned iframe above is the picture. */}
+      {youtubeId ? (
+        <mesh>
+          <planeGeometry args={[SCREEN.width, SCREEN.height]} />
+          <meshBasicMaterial color="#000000" toneMapped={false} />
+        </mesh>
+      ) : (
+        <mesh>
+          <planeGeometry args={[SCREEN.width, SCREEN.height]} />
+          <meshBasicMaterial map={map} toneMapped={false} />
+        </mesh>
+      )}
+
+      {youtubeId && (
+        <YoutubeScreen
+          videoId={youtubeId}
+          width={SCREEN.width}
+          centerY={0}
+          muted={muted}
+          playing={playing}
+        />
+      )}
 
       {/* Screen glow spilling into the hall */}
       <pointLight
@@ -168,5 +322,6 @@ export default function Screen3D() {
         decay={2}
       />
     </group>
+    )
   );
 }
