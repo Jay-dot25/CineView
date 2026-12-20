@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>CineView 3D</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink-950: #0e0f11;
+        --ink-900: #111214;
+        --ink-800: #18191c;
+        --ink-700: #202226;
+        --ink-600: #2a2d32;
+        --ink-500: #3a3e45;
+        --paper-50: #fbfaf7;
+        --paper-100: #f5f3ee;
+        --crimson: #ae4b45;
+        --crimson-soft: #c4645e;
+        --slate-400: #8b9098;
+        --slate-500: #6b7178;
+        --ok: #4f7d5c;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        width: 328px;
+        background: var(--ink-950);
+        color: var(--paper-50);
+        font: 13px/1.45 "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system,
+          "Segoe UI", Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 11px 12px;
+        border-bottom: 1px solid var(--ink-700);
+      }
+      .mark {
+        display: grid;
+        place-items: center;
+        width: 22px; height: 22px;
+        border: 1px solid var(--crimson);
+        border-radius: 2px;
+        background: #783532;
+        font: 600 11px/1 "IBM Plex Mono", ui-monospace, monospace;
+        color: var(--paper-50);
+      }
+      h1 {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .ver {
+        margin-left: auto;
+        font: 400 9px/1 "IBM Plex Mono", ui-monospace, monospace;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--slate-500);
+      }
+      main { padding: 11px 12px 12px; display: grid; gap: 12px; }
+      p { margin: 0; color: var(--slate-400); font-size: 11px; }
+      label {
+        display: grid;
+        gap: 4px;
+        font: 500 9px/1 "IBM Plex Mono", ui-monospace, monospace;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--slate-500);
+      }
+      input[type="url"] {
+        width: 100%;
+        height: 30px;
+        padding: 0 8px;
+        border: 1px solid var(--ink-600);
+        border-radius: 2px;
+        background: var(--ink-800);
+        color: var(--paper-100);
+        font: 400 11px/1 "IBM Plex Mono", ui-monospace, monospace;
+      }
+      input[type="url"]:focus {
+        outline: none;
+        border-color: var(--ink-500);
+      }
+      button {
+        width: 100%;
+        min-height: 34px;
+        padding: 0 10px;
+        border: 1px solid var(--ink-600);
+        border-radius: 2px;
+        background: var(--ink-800);
+        color: var(--paper-50);
+        font: 500 11.5px/1 inherit;
+        cursor: pointer;
+        transition: background-color 140ms ease, border-color 140ms ease;
+      }
+      button:hover { background: var(--ink-700); border-color: var(--ink-500); }
+      button.primary {
+        border-color: var(--crimson);
+        background: var(--crimson);
+      }
+      button.primary:hover { background: #94403b; }
+      button:disabled { opacity: 0.45; cursor: default; }
+      .status {
+        min-height: 14px;
+        font-size: 10.5px;
+        color: var(--crimson-soft);
+      }
+      .hint { font-size: 10px; color: var(--slate-500); }
+      .rule {
+        height: 1px;
+        background: var(--ink-700);
+      }
+      .section-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .section-head span:first-child {
+        font: 500 9px/1 "IBM Plex Mono", ui-monospace, monospace;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--slate-500);
+      }
+      .section-head span:last-child {
+        font: 400 9px/1 "IBM Plex Mono", ui-monospace, monospace;
+        color: var(--slate-500);
+      }
+      ul.screens {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 6px;
+        max-height: 168px;
+        overflow-y: auto;
+      }
+      ul.screens li {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 8px;
+        border: 1px solid var(--ink-700);
+        border-radius: 2px;
+        background: var(--ink-900);
+      }
+      .screen-meta { min-width: 0; flex: 1; }
+      .screen-name {
+        display: block;
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--paper-100);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .screen-sub {
+        display: block;
+        margin-top: 1px;
+        font: 400 9px/1.2 "IBM Plex Mono", ui-monospace, monospace;
+        color: var(--slate-500);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .del {
+        width: 24px;
+        min-height: 24px;
+        padding: 0;
+        display: grid;
+        place-items: center;
+        flex: 0 0 auto;
+        color: var(--slate-400);
+      }
+      .del:hover { color: var(--crimson-soft); }
+      .empty {
+        padding: 10px 8px;
+        border: 1px dashed var(--ink-600);
+        border-radius: 2px;
+        text-align: center;
+        font-size: 10.5px;
+        color: var(--slate-500);
+      }
+      .legal {
+        display: flex;
+        gap: 10px;
+        font-size: 10px;
+      }
+      .legal a { color: var(--slate-400); text-decoration: none; }
+      .legal a:hover { color: var(--paper-100); }
+      footer {
+        padding: 9px 12px 11px;
+        border-top: 1px solid var(--ink-700);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <span class="mark" aria-hidden="true">C</span>
+      <h1>CineView 3D</h1>
+      <span class="ver">1.1</span>
+    </header>
+
+    <main>
+      <p>
+        Opens the seat map you are looking at in a 3D auditorium. Nothing opens
+        on its own: the button appears only on a seat-layout page.
+      </p>
+
+      <button id="open" class="primary" type="button">Open 3D View</button>
+      <div id="status" class="status" role="status" aria-live="polite"></div>
+
+      <div class="rule"></div>
+
+      <div class="section-head">
+        <span>Saved screens</span>
+        <span id="saved-count">0</span>
+      </div>
+      <ul id="screens" class="screens" aria-label="Saved seat layouts"></ul>
+      <div id="screens-empty" class="empty">
+        No saved layouts yet. Open a seat map once and its structure is cached
+        here for faster loads.
+      </div>
+      <button id="clear" type="button" disabled>Clear saved screens</button>
+
+      <div class="rule"></div>
+
+      <label>
+        Viewer URL
+        <input id="viewer" type="url" spellcheck="false" autocomplete="off" />
+      </label>
+      <p class="hint">
+        Point this at your deployed origin, or keep localhost while developing.
+      </p>
+    </main>
+
+    <footer class="legal">
+      <a id="terms" href="#" target="_blank" rel="noreferrer noopener">Terms</a>
+      <a id="privacy" href="#" target="_blank" rel="noreferrer noopener">Privacy</a>
+    </footer>
+
+    <script src="routes.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>
