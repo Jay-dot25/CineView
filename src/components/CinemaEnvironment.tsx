@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 import { treadsFromLayout, walkwaysFromLayout } from "@/utils/gridScene";
 import { scaledScreen } from "@/config/theatreGeometry";
+import { UNIC } from "@/config/theatreConfig";
 import { useBookingStore } from "@/store/useBookingStore";
 
 /**
@@ -46,6 +47,40 @@ export default function CinemaEnvironment() {
   const halfW = layout.width / 2;
   const ceiling = layout.ceilingHeight;
   const showCeiling = mode !== "aerial";
+
+  /* The acoustic ceiling is a single sloped plane: Zt + 0.10 at the front
+     baffle wall, platform + 3.00 m at the rear wall (UNIC envelope). */
+  const ceilFront = layout.ceilFront;
+  const ceilRear = layout.ceilRear;
+  const ceilSpan = Math.max(0.001, layout.zMax - layout.zMin);
+  const ceilSlope = (ceilRear - ceilFront) / ceilSpan;
+  const ceilAt = (z: number) => ceilFront + ceilSlope * (z - layout.zMin);
+
+  /* Floor height at a depth z: the highest platform tread that covers it
+     (treads are contiguous, landings inherit the row in front's level). */
+  const seatSlotsAll = layout.slots.filter((s) => s.entry.kind === "row");
+  const localFloor = (z: number): number => {
+    let y = 0;
+    for (const s of seatSlotsAll) {
+      if (z >= s.z - s.depth / 2 - 1e-6) y = Math.max(y, s.y);
+    }
+    return y;
+  };
+
+  /* Walkway windows where aisle stairs are cut: every interior vertical
+     aisle, plus the 1.20 m wall-side aisles when the hall keeps them. */
+  const stairWindows = useMemo(() => {
+    const out: { x: number; width: number }[] = layout.verticalAisles.map((a) => ({
+      x: a.x,
+      width: a.width,
+    }));
+    if (layout.wallSideAisles) {
+      const edge = layout.seatHalfSpan + UNIC.AISLE_W / 2;
+      out.push({ x: -edge, width: UNIC.AISLE_W });
+      out.push({ x: edge, width: UNIC.AISLE_W });
+    }
+    return out;
+  }, [layout]);
   // Aerial and Side are the two "look at the room" cameras: they need the rows,
   // the risers and the empty wing walkways to be readable. Seat View is the
   // opposite, where the darkness around the screen is the point, so the extra
@@ -53,6 +88,20 @@ export default function CinemaEnvironment() {
   const surveyMode = mode !== "firstPerson";
   const showNearWall = mode !== "side";
   const aisleRows = layout.aisleSlots;
+
+  /** Surround speaker placements: both walls, 2.0 m grid, 1.0 m insets. */
+  const surrounds = useMemo(() => {
+    const out: { x: number; y: number; z: number }[] = [];
+    for (let z = layout.zMin + 1.0; z <= layout.rearWallY - 1.0 + 1e-6; z += 2.0) {
+      const floor = localFloor(z);
+      const y = Math.min(floor + 2.75, ceilAt(z) - 0.4);
+      for (const side of [-1, 1]) {
+        out.push({ x: side * (halfW - 0.35), y, z: Math.round(z * 100) / 100 });
+      }
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout]);
 
   /** Side-wall sconces: two rows of warm slots down the length of the house. */
   const sconces = useMemo(() => {
@@ -225,6 +274,49 @@ export default function CinemaEnvironment() {
             />
           </mesh>
         ))}
+      {/* ---------------------------------------------------------------- */}
+      {/* Aisle stairs — every riser subdivided into crisp ≤150 mm steps    */}
+      {/* inside the walkway windows, each nosing carrying a whisper of     */}
+      {/* recessed amber. Cross-aisle landings sit at the level of the row  */}
+      {/* in front, so the same geometry climbs off the landing too.        */}
+      {/* ---------------------------------------------------------------- */}
+      {stairWindows.length > 0 &&
+        seatSlotsAll.map((slot) => {
+          const riser = slot.riser ?? 0;
+          const steps = slot.aisleSteps ?? 0;
+          if (riser <= 0 || steps < 2) return null;
+          const d = slot.tread ?? slot.depth / steps;
+          const delta = riser / steps;
+          const prevPlat = slot.y - riser;
+          const zFront = slot.z - slot.depth / 2;
+          return stairWindows.map((win, wi) => (
+            <group key={`st-${slot.index}-${wi}`}>
+              {Array.from({ length: steps }, (_, i) => {
+                const top = prevPlat + (i + 1) * delta;
+                const zc = zFront - (steps - i - 0.5) * d;
+                return (
+                  <group key={i}>
+                    <mesh position={[win.x, prevPlat + (i + 1) * delta * 0.5, zc]} castShadow>
+                      <boxGeometry args={[win.width, (i + 1) * delta, d]} />
+                      <meshStandardMaterial color="#1a1e25" roughness={0.96} />
+                    </mesh>
+                    <mesh position={[win.x, top - 0.007, zc - d / 2 + 0.014]}>
+                      <boxGeometry args={[win.width - 0.1, 0.012, 0.02]} />
+                      <meshStandardMaterial
+                        color="#7a5c38"
+                        emissive="#c98f4a"
+                        emissiveIntensity={0.4}
+                        roughness={0.8}
+                        toneMapped={false}
+                      />
+                    </mesh>
+                  </group>
+                );
+              })}
+            </group>
+          ));
+        })}
+
       {/* A single real light per walkway, placed at its front end. */}
       {layout.verticalAisles.map((a, i) => (
         <pointLight
@@ -307,44 +399,77 @@ export default function CinemaEnvironment() {
       )}
 
       {/* ---------------------------------------------------------------- */}
+      {/* Surround speakers: matte dark boxes 2.75 m above the local floor, */}
+      {/* every 2.0 m starting 1.0 m from each corner.                     */}
+      {/* ---------------------------------------------------------------- */}
+      {surrounds.map((sp, i) => (
+        <mesh key={`sp-${i}`} position={[sp.x, sp.y, sp.z]} castShadow>
+          <boxGeometry args={[0.18, 0.5, 0.34]} />
+          <meshStandardMaterial color="#101216" roughness={0.92} envMapIntensity={0.06} />
+        </mesh>
+      ))}
+
+      {/* ---------------------------------------------------------------- */}
       {/* Back wall                                                        */}
       {/* ---------------------------------------------------------------- */}
       <mesh position={[0, ceiling / 2, layout.zMax]} receiveShadow>
         <boxGeometry args={[layout.width + 1.6, ceiling, 0.5]} />
         <meshStandardMaterial color="#0c0e13" roughness={0.95} envMapIntensity={0.08} />
       </mesh>
-      <mesh position={[0, ceiling * 0.84, layout.zMax - 0.3]}>
-        <planeGeometry args={[layout.width * 0.78, 0.1]} />
-        <meshStandardMaterial
-          color="#5e4a33"
-          emissive="#8a6a44"
-          emissiveIntensity={0.3}
-          roughness={0.9}
-          toneMapped={false}
-        />
-      </mesh>
+      {/* Recessed dark rear-projection port: the lens sits on the parabola
+          through the rear-row eye (rounded up to 50 mm), a blacked-out
+          window in the rear wall — never a bright rectangle. */}
+      <group position={[0, layout.lensY, layout.zMax - 0.24]}>
+        <mesh>
+          <planeGeometry args={[1.7, 1.0]} />
+          <meshStandardMaterial color="#05070b" roughness={0.55} metalness={0.2} />
+        </mesh>
+        <mesh position={[0, 0, 0.02]}>
+          <planeGeometry args={[1.3, 0.62]} />
+          <meshStandardMaterial
+            color="#04060a"
+            roughness={0.3}
+            metalness={0.35}
+            envMapIntensity={0.05}
+          />
+        </mesh>
+        <mesh position={[0, 0.55, 0.03]}>
+          <boxGeometry args={[1.9, 0.08, 0.06]} />
+          <meshStandardMaterial color="#0b0d12" roughness={0.9} />
+        </mesh>
+      </group>
 
       {/* ---------------------------------------------------------------- */}
       {/* Ceiling + downlights                                             */}
       {/* ---------------------------------------------------------------- */}
       {showCeiling && (
         <>
+          {/* Sloped acoustic ceiling: ceilFront at the screen wall rising to
+              ceilRear over the back of the house — the UNIC envelope plane. */}
           <mesh
-            rotation={[Math.PI / 2, 0, 0]}
-            position={[0, ceiling, layout.centerZ]}
+            rotation={[-Math.atan2(ceilRear - ceilFront, ceilSpan) + Math.PI / 2, 0, 0]}
+            position={[0, (ceilFront + ceilRear) / 2, layout.centerZ]}
           >
-            <planeGeometry args={[layout.width + 1.6, layout.depth]} />
+            <planeGeometry args={[layout.width + 1.6, layout.depth + 1.2]} />
             <meshStandardMaterial color="#0a0c10" roughness={0.7} side={2} envMapIntensity={0.08} />
           </mesh>
           <pointLight
-            position={[0, ceiling - 0.6, layout.zMin + layout.depth * 0.3]}
+            position={[
+              0,
+              ceilAt(layout.zMin + layout.depth * 0.3) - 0.6,
+              layout.zMin + layout.depth * 0.3,
+            ]}
             color="#c8dcff"
             intensity={0.3}
             distance={13}
             decay={2}
           />
           <pointLight
-            position={[0, ceiling - 0.6, layout.zMin + layout.depth * 0.75]}
+            position={[
+              0,
+              ceilAt(layout.zMin + layout.depth * 0.75) - 0.6,
+              layout.zMin + layout.depth * 0.75,
+            ]}
             color="#c8dcff"
             intensity={0.24}
             distance={13}
@@ -356,7 +481,9 @@ export default function CinemaEnvironment() {
       {/* ---------------------------------------------------------------- */}
       {/* Screen wall + proscenium                                         */}
       {/* ---------------------------------------------------------------- */}
-      <mesh position={[0, ceiling / 2, layout.screenZ - 1.1]} receiveShadow>
+      {/* Structural front wall: its face sits exactly SCREEN_BACK = 1.20 m
+          behind the picture plane (screen at z = 0, wall face at zMin). */}
+      <mesh position={[0, ceiling / 2, layout.zMin - 0.25]} receiveShadow>
         <boxGeometry args={[layout.width + 1.6, ceiling, 0.5]} />
         <meshStandardMaterial color="#080a0f" roughness={0.96} envMapIntensity={0.08} />
       </mesh>

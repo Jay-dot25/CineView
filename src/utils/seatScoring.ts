@@ -1,9 +1,24 @@
 import type { Seat, SeatScore, ScreenPreset } from "@/types";
 import { EYE_ABOVE_FLOOR, SEAT_GEOMETRY } from "@/config/theatreConfig";
+import { seatMetrics } from "@/config/theatreGeometry";
 
-/** Row index of a preset's row table (cross-aisles are already excluded). */
+/** Platform height of a preset row — the exact solved rake when present. */
 function rowFloorY(preset: ScreenPreset, rowIndex: number): number {
+  const row = preset.rows[rowIndex];
+  if (row && typeof row.y === "number") return row.y;
   return rowIndex * preset.layout.riserHeight;
+}
+
+/**
+ * Seat rows sorted front → back by their exact screen distance. Presets
+ * built by `presetFromLayout` all carry `z`; legacy tables fall back to
+ * their authored order.
+ */
+function rowsFrontToBack(preset: ScreenPreset): { row: ScreenPreset["rows"][number]; idx: number }[] {
+  const entries = preset.rows.map((row, idx) => ({ row, idx }));
+  const hasZ = entries.every((e) => typeof e.row.z === "number");
+  if (!hasZ) return entries;
+  return entries.sort((a, b) => (a.row.z ?? 0) - (b.row.z ?? 0));
 }
 
 function screenCenter(preset: ScreenPreset) {
@@ -70,13 +85,19 @@ const refCache = new Map<string, ScoringReference>();
 export function scaleScreenPreset(preset: Preset, scale: number): Preset {
   if (scale === 1) return preset;
   const k = Math.round(scale * 1000) / 1000;
+  // The picture tracks the multiplier but never grows into the wall-side
+  // aisles: hard cap 0.60 m short of the room width. The height always
+  // follows the screen's own aspect, so a capped screen stays 2.39:1.
+  const width = Math.min(preset.screen.width * k, preset.auditorium.width - 0.6);
+  const aspect =
+    preset.screen.height > 0 ? preset.screen.width / preset.screen.height : 2.39;
   return {
     ...preset,
     id: `${preset.id}@${k}`,
     screen: {
       ...preset.screen,
-      width: preset.screen.width * k,
-      height: preset.screen.height * k,
+      width,
+      height: width / aspect,
     },
   };
 }
@@ -86,13 +107,19 @@ export function scoringReference(preset: Preset): ScoringReference {
   if (cached) return cached;
 
   const rowFraction = preset.scoring?.designRowFraction ?? 0.68;
+  const ordered = rowsFrontToBack(preset);
   const rowIdx = Math.min(
-    preset.rows.length - 1,
-    Math.max(0, Math.round(rowFraction * (preset.rows.length - 1)))
+    ordered.length - 1,
+    Math.max(0, Math.round(rowFraction * (ordered.length - 1)))
   );
-  const row = preset.rows[rowIdx];
-  const y = rowFloorY({ ...preset, rows: preset.rows } as Preset, rowIdx) + EYE_ABOVE_FLOOR;
-  const z = preset.layout.startZ + rowIdx * preset.layout.rowSpacing;
+  const entry = ordered[rowIdx];
+  const row = entry.row;
+  const y =
+    (typeof row.y === "number" ? row.y : rowFloorY(preset, entry.idx)) + EYE_ABOVE_FLOOR;
+  const z =
+    typeof row.z === "number"
+      ? row.z
+      : preset.layout.startZ + entry.idx * preset.layout.rowSpacing;
   const center = screenCenter(preset);
   const dz = Math.abs(z - preset.screen.z);
 
@@ -157,10 +184,11 @@ export function centerScore(offAxis: number): number {
 
 /** True if the seat row behind `seat` has a booked seat blocking its sightline. */
 function findObstruction(seat: Seat, allSeats: Seat[], preset: Preset): boolean {
-  const idx = preset.rows.findIndex((r) => r.label === seat.row);
+  const ordered = rowsFrontToBack(preset);
+  const idx = ordered.findIndex((e) => e.row.label === seat.row);
   if (idx <= 0) return false; // front row has nothing in front
-  const prevLabel = preset.rows[idx - 1].label;
-  const curRow = preset.rows[idx];
+  const prevLabel = ordered[idx - 1].row.label;
+  const curRow = ordered[idx].row;
   const tolerance =
     (curRow.pitch ?? preset.layout.seatPitch) * 0.9;
 
@@ -195,82 +223,119 @@ function findObstruction(seat: Seat, allSeats: Seat[], preset: Preset): boolean 
   return angleHead >= angleScreenBottom;
 }
 
+/* ------------------------- score bands (IS 4878) ------------------- */
+
+const round1 = (v: number) => Math.round(v * 10) / 10;
+
+/**
+ * Horizontal FOV band: 100 on the 40–55° sweet spot, 0 outside 30–80°,
+ * linear ramps on both shoulders.
+ */
+function bandFov(f: number): number {
+  if (f <= 30 || f >= 80) return 0;
+  if (f < 40) return ((f - 30) / 10) * 100;
+  if (f <= 55) return 100;
+  return ((80 - f) / 25) * 100;
+}
+
+/** Off-axis band: full marks inside 15°, zero from 35° outward. */
+function bandOff(o: number): number {
+  const a = Math.abs(o);
+  return a <= 15 ? 100 : a >= 35 ? 0 : ((35 - a) / 20) * 100;
+}
+
+/** Vertical-to-centre band: full marks inside 10°, zero from 30° outward. */
+function bandVertCenter(v: number): number {
+  const a = Math.abs(v);
+  return a <= 10 ? 100 : a >= 30 ? 0 : ((30 - a) / 20) * 100;
+}
+
+/** Vertical-top band: full marks up to 35°, zero from 50° outward. */
+function bandVertTop(v: number): number {
+  return v <= 35 ? 100 : v >= 50 ? 0 : ((50 - v) / 15) * 100;
+}
+
+/** C-value band: full marks at ≥150 mm, zero at ≤90 mm. Row 1 has no C. */
+function bandC(c: number | null): number {
+  if (c === null) return 100;
+  return c >= 150 ? 100 : c <= 90 ? 0 : ((c - 90) / 60) * 100;
+}
+
+/** The row in front of `seat`, with its exact platform + screen distance. */
+function prevRowOf(
+  seat: Seat,
+  preset: Preset
+): { y: number; z: number } | null {
+  const ordered = rowsFrontToBack(preset);
+  const idx = ordered.findIndex((e) => e.row.label === seat.row);
+  if (idx <= 0) return null;
+  const prev = ordered[idx - 1];
+  if (typeof prev.row.y === "number" && typeof prev.row.z === "number") {
+    return { y: prev.row.y, z: prev.row.z };
+  }
+  return {
+    y: rowFloorY(preset, prev.idx),
+    z: preset.layout.startZ + prev.idx * preset.layout.rowSpacing,
+  };
+}
+
 /* ----------------------------- main ------------------------------ */
 
 /**
- * Score a single seat against an auditorium preset.
+ * Score a single seat against an auditorium preset (UNIC / IS 4878).
  *
- * The composite blends four geometric measurements:
- *   - horizontal FOV subtended by the screen (SMPTE/THX sweet spot),
- *   - vertical neck tilt to screen centre,
- *   - horizontal off-axis alignment,
- *   - a hard sightline obstruction penalty.
+ * The exact spec metrics — hfov, off-axis, vertical top/centre and the
+ * C-value — are computed first, then blended:
+ *
+ *   score = 0.30·sFov + 0.25·sOff + 0.15·sVertCenter
+ *         + 0.15·sVertTop + 0.15·sC        (×0.75 when obstructed)
+ *
+ * rewarding the 40–55° FOV sweet spot, |offAxis| ≤ 15° and
+ * |vertCenter| ≤ 10°, and penalising hfov > 80° / < 30°, offAxis > 35°
+ * and vertTop > 35° exactly as the standard prescribes.
  */
 export function scoreSeat(
   seat: Seat,
   allSeats: Seat[],
   preset: Preset
 ): SeatScore {
-  const eye = eyePosition(seat);
-  const center = screenCenter(preset);
-  const dzToScreen = Math.abs(eye.z - preset.screen.z);
-
-  // Horizontal FOV subtended by the screen edges about the eye.
-  const halfW = preset.screen.width / 2;
-  const vL = {
-    x: -halfW - eye.x,
-    y: center.y - eye.y,
-    z: preset.screen.z - eye.z,
+  const active = {
+    width: preset.screen.width,
+    bottom: preset.screen.bottomElevation,
+    z: preset.screen.z,
   };
-  const vR = {
-    x: halfW - eye.x,
-    y: center.y - eye.y,
-    z: preset.screen.z - eye.z,
-  };
-  const lenL = Math.hypot(vL.x, vL.y, vL.z);
-  const lenR = Math.hypot(vR.x, vR.y, vR.z);
-  const cos = clamp(
-    (vL.x * vR.x + vL.y * vR.y + vL.z * vR.z) / (lenL * lenR),
-    -1,
-    1
+  const metrics = seatMetrics(
+    { x: seat.x, y: seat.y, z: seat.z },
+    active,
+    prevRowOf(seat, preset)
   );
-  const fov = Math.acos(cos) * DEG;
-
-  const neckTilt = Math.atan2(center.y - eye.y, dzToScreen) * DEG;
-  const offAxis = Math.atan2(Math.abs(eye.x), dzToScreen) * DEG;
-  const distance = Math.hypot(center.x - eye.x, center.y - eye.y, center.z - eye.z);
   const obstructed = findObstruction(seat, allSeats, preset);
 
-  const ref = scoringReference(preset);
-  const sFov = fovScore(fov, ref.fov);
-  const sNeck = neckScore(neckTilt);
-  const sCenter = centerScore(offAxis);
-  const sDistance = distanceScore(distance, ref.distance);
-  const sObstruction = obstructed ? 35 : 100;
+  const base =
+    0.3 * bandFov(metrics.hfov) +
+    0.25 * bandOff(metrics.offAxis) +
+    0.15 * bandVertCenter(metrics.vertCenter) +
+    0.15 * bandVertTop(metrics.vertTop) +
+    0.15 * bandC(metrics.cValueMm);
 
-  const score = Math.round(
-    sFov * 0.34 +
-      sNeck * 0.24 +
-      sCenter * 0.16 +
-      sDistance * 0.13 +
-      sObstruction * 0.13
-  );
+  const score = Math.round(base * (obstructed ? 0.75 : 1));
 
   return {
     score: clamp(score, 0, 100),
-    fov: Math.round(fov * 10) / 10,
-    neckTilt: Math.round(neckTilt * 10) / 10,
-    offAxis: Math.round(offAxis * 10) / 10,
-    distance: Math.round(distance * 10) / 10,
+    fov: round1(metrics.hfov),
+    neckTilt: round1(metrics.vertCenter),
+    offAxis: round1(metrics.offAxis),
+    distance: round1(metrics.dist3D),
     obstructed,
+    metrics,
   };
 }
 
-/** Score every seat, stamping `score` onto the seat list. */
+/** Score every seat, stamping `score` and the exact metrics onto the list. */
 export function scoreAllSeats(seats: Seat[], preset: Preset): Seat[] {
   return seats.map((s) => {
     const sc = scoreSeat(s, seats, preset);
-    return { ...s, score: sc.score };
+    return { ...s, score: sc.score, metrics: sc.metrics };
   });
 }
 
@@ -465,3 +530,4 @@ export function recommendSeats(
 export function presetEyeY(preset: Preset, rowIndex: number): number {
   return rowFloorY(preset, rowIndex) + EYE_ABOVE_FLOOR;
 }
+

@@ -66,13 +66,24 @@ export function rowWalkwayRuns(
   row: GridSeatRow
 ): { x: number; width: number; cols: number[] }[] {
   const { grid, colX } = layout;
-  const pitch = grid.seatPitch;
+  const pitch = layout.seatPitch;
   const out: { x: number; width: number; cols: number[] }[] = [];
   let start: number | null = null;
 
   const push = (from: number, to: number) => {
     const cols: number[] = [];
     for (let c = from; c <= to; c++) cols.push(c);
+    // Interior runs take their exact world width from the flanking seat
+    // centres (1.20 m for a parametric aisle, seat-pitch multiples for a
+    // per-row notch); outer padding keeps the authored column count.
+    if (from > 0 && to + 1 < grid.gridCols) {
+      out.push({
+        x: (colX[from - 1] + colX[to + 1]) / 2,
+        width: colX[to + 1] - colX[from - 1] - pitch,
+        cols,
+      });
+      return;
+    }
     out.push({
       x: (colX[from] + colX[to]) / 2,
       width: cols.length * pitch,
@@ -102,8 +113,8 @@ export function rowWalkwayRuns(
  * SC 3 produces a genuinely narrower front-of-house and a wider back-of-house.
  */
 export function treadsFromLayout(layout: GridLayout): Tread[] {
-  const { grid, colX } = layout;
-  const pitch = grid.seatPitch;
+  const { colX } = layout;
+  const pitch = layout.seatPitch;
   const lip = pitch * 0.18;
   const out: Tread[] = [];
 

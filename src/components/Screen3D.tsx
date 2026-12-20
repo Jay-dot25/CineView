@@ -5,6 +5,7 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { useBookingStore } from "@/store/useBookingStore";
 import { getMovie } from "@/data/vijayawadaData";
+import { scaledScreen } from "@/config/theatreGeometry";
 
 const PUBLIC_SAMPLE =
   "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4";
@@ -92,16 +93,19 @@ export default function Screen3D() {
   const layout = useBookingStore((s) => s.screening?.layout ?? null);
   const screenScale = useBookingStore((s) => s.screenScale);
   const movieId = useBookingStore((s) => s.screening?.showtime.movieId);
-  const SCREEN = layout
+  // One definition of "the screen right now": the scale multiplier with the
+  // room-width cap applied, height always following the 2.39:1 image.
+  const active = layout ? scaledScreen(layout, screenScale) : null;
+  const SCREEN = layout && active
     ? {
-        width: layout.screenWidth * screenScale,
-        height: layout.screenHeight * screenScale,
+        width: active.width,
+        height: active.height,
         z: layout.screenZ,
       }
     : null;
   // The screen grows upward from the fixed stage line as it is resized.
   const SCREEN_CENTER = {
-    y: layout ? layout.screenBottom + (layout.screenHeight * screenScale) / 2 : 4,
+    y: active ? active.center.y : 4,
   };
   const playing = useBookingStore((s) => s.trailerPlaying);
   const muted = useBookingStore((s) => s.trailerMuted);
