@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useBookingStore, selectionSummary } from "@/store/useBookingStore";
 import { CURRENCY } from "@/data/vijayawadaData";
-import type { CameraMode, RecommendMode, Seat } from "@/types";
+import type { CameraMode, ComfortClass, RecommendMode, Seat } from "@/types";
 import {
   CloseIcon,
   PauseIcon,
@@ -86,6 +86,63 @@ function ScoreBar({ seat }: { seat: Seat }) {
           className="h-full transition-[width] duration-150"
           style={{ width: `${seat.score}%`, background: scoreColor(seat.score) }}
         />
+      </div>
+    </div>
+  );
+}
+
+/** IS 4878 worst-of-four comfort class colours — same matte ramp as score. */
+function classColor(c: ComfortClass) {
+  if (c === "Good") return "#4F7D5C";
+  if (c === "Acceptable") return "#6E8A5F";
+  if (c === "Poor") return "#9A7B3F";
+  return "#A4544C";
+}
+
+/**
+ * The exact UNIC viewing metrics behind the score: horizontal FOV, off-axis
+ * angle, elevation of the screen top, the C-value over the row in front and
+ * the worst-of-four comfort class.
+ */
+function MetricsRow({ seat }: { seat: Seat }) {
+  const m = seat.metrics;
+  if (!m) return null;
+  const cell = "flex items-baseline justify-between";
+  const val = "tabular-nums text-paper-50";
+  const d1 = (v: number) => `${v.toFixed(1)}°`;
+  return (
+    <div className="mt-1.5 border-t border-ink-700 pt-1.5 font-mono text-[9px] text-slate-500">
+      <div className="grid grid-cols-2 gap-x-3 gap-y-0.5">
+        <span className={cell} title="Horizontal field of view of the screen">
+          HFOV <span className={val}>{d1(m.hfov)}</span>
+        </span>
+        <span className={cell} title="Horizontal off-axis angle α">
+          OFF-AX <span className={val}>{d1(m.offAxis)}</span>
+        </span>
+        <span className={cell} title="Elevation of the screen centre (αc)">
+          V-CEN <span className={val}>{d1(m.vertCenter)}</span>
+        </span>
+        <span className={cell} title="Elevation of the screen top (αt)">
+          V-TOP <span className={val}>{d1(m.vertTop)}</span>
+        </span>
+        <span className={cell} title="Elevation of the screen bottom (αb)">
+          V-BOT <span className={val}>{d1(m.vertBottom)}</span>
+        </span>
+        <span className={cell} title="Keystone factor 1 / cos α">
+          DISTORT <span className={val}>{m.distortion.toFixed(3)}</span>
+        </span>
+        <span className={cell} title="Sightline clearance over the row in front">
+          C-VAL <span className={val}>{m.cValueMm === null ? "—" : `${m.cValueMm} mm`}</span>
+        </span>
+        <span className={cell} title="Eye to screen centre distance">
+          DIST <span className={val}>{m.dist3D.toFixed(2)} m</span>
+        </span>
+      </div>
+      <div className={cell + " mt-0.5"} title="IS 4878 worst-of-four comfort class">
+        COMFORT
+        <span className={val} style={{ color: classColor(m.comfortClass) }}>
+          {m.comfortClass}
+        </span>
       </div>
     </div>
   );
@@ -225,6 +282,7 @@ export default function HUD() {
                   {focusedSeat.price}
                 </p>
                 <ScoreBar seat={focusedSeat} />
+                <MetricsRow seat={focusedSeat} />
               </div>
             )}
           </div>
@@ -305,6 +363,7 @@ export default function HUD() {
                 {focusedSeat.price}
               </p>
               <ScoreBar seat={focusedSeat} />
+              <MetricsRow seat={focusedSeat} />
               {focusedSeat.id !== focusedId && (
                 <button
                   onClick={() => setFocusedSeat(focusedSeat.id)}

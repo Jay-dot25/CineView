@@ -8,6 +8,34 @@ export type DisplayStatus = "available" | "locked" | "booked" | "selected";
 
 export type CameraMode = "aerial" | "side" | "firstPerson";
 
+/** UNIC / IS 4878 comfort classification (worst of the four rule checks). */
+export type ComfortClass = "Good" | "Acceptable" | "Poor" | "Unacceptable";
+
+/**
+ * Exact engineering viewing metrics for one seat (UNIC / IS 4878 / SMPTE
+ * EG 18). All angles in degrees, distances in metres, C in millimetres.
+ */
+export interface SeatMetrics {
+  /** Horizontal FOV subtended by the screen: atan2(W/2−X, Y) − atan2(−W/2−X, Y). */
+  hfov: number;
+  /** Elevation of the screen centre from the eye (αc). */
+  vertCenter: number;
+  /** Elevation of the screen top from the eye (αt). */
+  vertTop: number;
+  /** Elevation of the screen bottom from the eye (αb). */
+  vertBottom: number;
+  /** Horizontal off-axis angle α = atan(|X| / Y). */
+  offAxis: number;
+  /** Geometric keystone factor 1 / cos α. */
+  distortion: number;
+  /** Sightline clearance over the row in front, in mm; null on row 01. */
+  cValueMm: number | null;
+  /** Straight-line eye-to-screen-centre distance. */
+  dist3D: number;
+  /** Worst-of-four classification from C, offAxis, vertTop and hfov. */
+  comfortClass: ComfortClass;
+}
+
 /** Recommendation strategies exposed in the HUD. */
 export type RecommendMode =
   | "bestOverall"
@@ -141,6 +169,8 @@ export interface Seat {
   score: number;
   /** True for the single best available seat. */
   best: boolean;
+  /** Exact UNIC viewing metrics, stamped by the scorer. */
+  metrics?: SeatMetrics;
 }
 
 /** Where one grid entry sits in the resolved rake (2D map + 3D hall agree). */
@@ -154,8 +184,16 @@ export interface GridRowSlot {
   y: number;
   /** Z centre of this row (m). */
   z: number;
-  /** Depth of the tread: seat rows use `rowSpacing`, aisles use `aisleRowDepth`. */
+  /** Depth of the tread: seat rows use the solved row pitch, aisles use 1.00 m. */
   depth: number;
+  /** Exact riser up to this platform (0 on the front row). */
+  riser?: number;
+  /** Exact C-value sightline clearance over the row in front (metres). */
+  cValue?: number | null;
+  /** aisleSteps = ceil(riser / 0.150); stairs subdivide the riser this many times. */
+  aisleSteps?: number;
+  /** tread = rowPitch / aisleSteps — horizontal run of each aisle step. */
+  tread?: number;
 }
 
 /** A grid resolved into world coordinates. Produced only by `buildGridLayout`. */
@@ -164,18 +202,38 @@ export interface GridLayout {
   seats: Seat[];
   slots: GridRowSlot[];
   aisleSlots: GridRowSlot[];
-  /** World X centre of each grid column. */
+  /** World X centre of each grid column (parametric pitch, aisle gaps 1.20 m). */
   colX: number[];
+  /** True for columns that are full-height walkway gaps (aisle width 1.20 m). */
+  aisleCols: boolean[];
   /** Interior void-column runs, resolved to world space. */
   verticalAisles: { x: number; z: number; width: number }[];
+  /** Interior room width (seat span + aisles + wall clearances). */
   width: number;
+  /** Solved seat pitch (piecewise parametric, metres). */
+  seatPitch: number;
   ceilingHeight: number;
   zMin: number;
   zMax: number;
   depth: number;
   centerZ: number;
-  /** Tread height of the rearmost seat row. */
+  /** Tread height of the rearmost seat row (exact C-recursion platform). */
   backY: number;
+  /* --- UNIC envelope ------------------------------------------------ */
+  /** Distance from the screen plane to the rear wall (Y). */
+  rearWallY: number;
+  /** rearWallY + SCREEN_BACK — total room length. */
+  roomLength: number;
+  /** Sloped acoustic ceiling at the front baffle wall (Zt + 0.10). */
+  ceilFront: number;
+  /** Sloped acoustic ceiling at the rear wall (plat[last] + 3.00). */
+  ceilRear: number;
+  /** Rear projection port lens height, rounded up to 50 mm. */
+  lensY: number;
+  /** True when the layout keeps a 1.20 m wall-side aisle on each flank. */
+  wallSideAisles: boolean;
+  /** Half-span of the outermost seat column edge (centre of the wall aisle starts here). */
+  seatHalfSpan: number;
   screenZ: number;
   screenWidth: number;
   screenHeight: number;
@@ -185,11 +243,15 @@ export interface GridLayout {
 
 export interface SeatScore {
   score: number;
+  /** Horizontal FOV of the screen at this seat (spec `hfov`). */
   fov: number;
+  /** Vertical angle to the screen centre (spec `vertCenter`). */
   neckTilt: number;
   offAxis: number;
   distance: number;
   obstructed: boolean;
+  /** The full UNIC metric set behind the score. */
+  metrics: SeatMetrics;
 }
 
 export interface TicketData {
@@ -288,6 +350,10 @@ export interface RowConfig {
   category: SeatCategory;
   seats: number;
   pitch?: number;
+  /** Exact platform height of the row (parabolic C recursion). */
+  y?: number;
+  /** Exact distance of the row from the screen plane. */
+  z?: number;
 }
 
 /**
