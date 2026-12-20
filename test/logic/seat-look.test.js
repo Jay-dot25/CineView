@@ -13,6 +13,9 @@
  *      but never snaps the user's yaw/pitch back — only selecting a new seat
  *      resets the gaze. Yaw ±110°, pitch −40°…+50°, zero roll (YXZ Euler),
  *      and pointer travel ≤5px stays a click, not a look.
+ *   3. Edge-to-edge framing: the 16:9 embed box cover-fits the 956 × 400
+ *      viewport (975 × 548 at 2% overscan, 956 × 538 minimum), and the MP4
+ *      cover UVs crop a 16:9 or wider reel to fill 2.39:1 with no bars.
  * ---------------------------------------------------------------------------
  */
 const { compileTs } = require("./ts-harness");
@@ -104,7 +107,80 @@ async function runChecks() {
     check("distanceFactor follows spec: (W / 956) × 400", formulaOk, details);
     check("world image keeps the 2.39:1 scope aspect at every scale", aspectOk, details);
 
-    /* ── 2. Seat View look state ───────────────────────────────────────── */
+    /* ── 2. Edge-to-edge cover framing + cover UVs ─────────────────────── */
+    const cover = ys.computeYoutubeCoverFrame();
+    check(
+      "default cover box is 975 × 548 px (2% overscan)",
+      cover.iframeWidth === 975 && cover.iframeHeight === 548,
+      cover
+    );
+    check(
+      "cover box meets the >= 956 × 538 minimum for the viewport",
+      cover.iframeWidth >= 956 && cover.iframeHeight >= 538,
+      cover
+    );
+    const exact = ys.computeYoutubeCoverFrame(956, 400, 1);
+    check(
+      "overscan=1 gives the exact minimum cover 956 × 538",
+      exact.iframeWidth === 956 && exact.iframeHeight === 538,
+      exact
+    );
+    check(
+      "cover box is 16:9 within rounding",
+      Math.abs(cover.iframeWidth / cover.iframeHeight - 16 / 9) < 0.01,
+      cover.iframeWidth / cover.iframeHeight
+    );
+    check(
+      "cover box fills the 956 × 400 viewport (no pillarbox possible)",
+      cover.iframeWidth >= cover.viewportW && cover.iframeHeight >= cover.viewportH,
+      cover
+    );
+    check(
+      "cover box is centred: offsets are symmetric (translate(-50%,-50%))",
+      cover.offsetX === (cover.viewportW - cover.iframeWidth) / 2 &&
+        cover.offsetY === (cover.viewportH - cover.iframeHeight) / 2 &&
+        cover.iframeWidth + 2 * cover.offsetX === cover.viewportW &&
+        cover.iframeHeight + 2 * cover.offsetY === cover.viewportH,
+      [cover.offsetX, cover.offsetY]
+    );
+
+    // Cover UVs: crop-to-fill, centred, for both source shapes.
+    const SCREEN_ASPECT = 2.39;
+    const uv169 = ys.computeCoverUv(16 / 9, SCREEN_ASPECT);
+    check(
+      "16:9 MP4 on 2.39:1 screen: full width, cropped height",
+      close(uv169.repeatX, 1) && close(uv169.repeatY, 16 / 9 / SCREEN_ASPECT),
+      uv169
+    );
+    check(
+      "16:9 MP4 crop is vertically centred (no bars)",
+      close(uv169.offsetX, 0) &&
+        close(uv169.offsetY, (1 - 16 / 9 / SCREEN_ASPECT) / 2) &&
+        uv169.repeatY < 1,
+      uv169
+    );
+    const uvWide = ys.computeCoverUv(2.76, SCREEN_ASPECT); // e.g. 70mm source
+    check(
+      "wider-than-screen MP4: full height, cropped width",
+      close(uvWide.repeatY, 1) && close(uvWide.repeatX, SCREEN_ASPECT / 2.76),
+      uvWide
+    );
+    check(
+      "wide MP4 crop is horizontally centred (no bars)",
+      close(uvWide.offsetY, 0) &&
+        close(uvWide.offsetX, (1 - SCREEN_ASPECT / 2.76) / 2) &&
+        uvWide.repeatX < 1,
+      uvWide
+    );
+    const uvSame = ys.computeCoverUv(SCREEN_ASPECT, SCREEN_ASPECT);
+    check(
+      "matching aspect passes through untouched (repeat 1,1 / offset 0,0)",
+      close(uvSame.repeatX, 1) && close(uvSame.repeatY, 1) &&
+        close(uvSame.offsetX, 0) && close(uvSame.offsetY, 0),
+      uvSame
+    );
+
+    /* ── 3. Seat View look state ───────────────────────────────────────── */
     const DEG = Math.PI / 180;
 
     check("yaw limit is ±110°", close(look.SEAT_YAW_LIMIT, 110 * DEG), look.SEAT_YAW_LIMIT);
