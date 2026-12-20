@@ -3,7 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
-import { youtubeScreenMetrics } from "../utils/youtubeScreen";
+import {
+  computeCoverUv,
+  computeYoutubeCoverFrame,
+  youtubeScreenMetrics,
+} from "../utils/youtubeScreen";
 import * as THREE from "three";
 import { useBookingStore } from "@/store/useBookingStore";
 import { scaledScreen } from "@/config/theatreGeometry";
@@ -45,8 +49,16 @@ function YoutubeScreen({
   // black screen-cut hole through the image (and its side effect disables
   // pointer events on the whole canvas, killing Seat View drags), so the
   // trailer simply layers above the WebGL view instead.
-  const { iframeWidth, iframeHeight, distanceFactor } = youtubeScreenMetrics(width);
-  const src = `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&loop=1&playlist=${videoId}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1`;
+  // The viewport is the exact 2.39:1 screen opening (956 × 400 px,
+  // distanceFactor maps it onto W × H world units — flush with the bezel,
+  // zero padding/border). Inside it a slightly larger 16:9 box COVERS the
+  // opening so the picture runs edge-to-edge like a real projection: the
+  // viewport's overflow:hidden crops the overscan instead of letting YouTube
+  // pillarbox a 16:9 video into a 2.39:1 hole.
+  const { iframeWidth: viewportW, iframeHeight: viewportH, distanceFactor } =
+    youtubeScreenMetrics(width);
+  const cover = computeYoutubeCoverFrame(viewportW, viewportH);
+  const src = `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&loop=1&playlist=${videoId}&controls=0&modestbranding=1&rel=0&playsinline=1&enablejsapi=1&iv_load_policy=3&cc_load_policy=0&fs=0&disablekb=1`;
 
   const command = (func: string) => {
     iframeRef.current?.contentWindow?.postMessage(
@@ -78,10 +90,14 @@ function YoutubeScreen({
         pointerEvents="none"
         wrapperClass="pointer-events-none"
         style={{
-          width: iframeWidth,
-          height: iframeHeight,
-          pointerEvents: "none",
+          width: viewportW,
+          height: viewportH,
+          position: "relative",
+          background: "#000",
+          padding: 0,
+          border: 0,
           overflow: "hidden",
+          pointerEvents: "none",
         }}
       >
         <iframe
@@ -89,10 +105,17 @@ function YoutubeScreen({
           ref={iframeRef}
           title="Trailer"
           src={src}
-          width="100%"
-          height="100%"
           allow="autoplay; encrypted-media; fullscreen"
-          style={{ width: "100%", height: "100%", border: "0", pointerEvents: "none" }}
+          style={{
+            position: "absolute",
+            top: "50%",
+            left: "50%",
+            width: `${cover.iframeWidth}px`,
+            height: `${cover.iframeHeight}px`,
+            transform: "translate(-50%, -50%)",
+            border: 0,
+            pointerEvents: "none",
+          }}
         />
       </Html>
       {/** Soft glow so the trailer lights the hall in every mode. */}
@@ -261,6 +284,31 @@ export default function Screen3D() {
   useEffect(() => {
     if (video) video.muted = muted;
   }, [muted, video]);
+
+  // Cover-fit the mp4 into the screen: once the intrinsic size is known,
+  // crop (never stretch, never bars) via UV repeat/offset so a 16:9 reel
+  // fills the 2.39:1 plane edge-to-edge. Re-runs when the source changes
+  // (new element + new texture) or screenScale resizes the plane, and
+  // `loadedmetadata` covers metadata arriving after the effect mounts.
+  const screenW = SCREEN ? SCREEN.width : 0;
+  const screenH = SCREEN ? SCREEN.height : 0;
+  useEffect(() => {
+    if (!video || !videoTex || !screenW || !screenH) return;
+    const applyCover = () => {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      if (!vw || !vh) return;
+      const uv = computeCoverUv(vw / vh, screenW / screenH);
+      videoTex.wrapS = THREE.ClampToEdgeWrapping;
+      videoTex.wrapT = THREE.ClampToEdgeWrapping;
+      videoTex.repeat.set(uv.repeatX, uv.repeatY);
+      videoTex.offset.set(uv.offsetX, uv.offsetY);
+      videoTex.needsUpdate = true;
+    };
+    applyCover();
+    video.addEventListener("loadedmetadata", applyCover);
+    return () => video.removeEventListener("loadedmetadata", applyCover);
+  }, [video, videoTex, screenW, screenH]);
 
   useFrame((state) => {
     const t = state.clock.elapsedTime;

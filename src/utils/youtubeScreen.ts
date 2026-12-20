@@ -52,3 +52,63 @@ export function youtubeScreenMetrics(screenWidth: number): YoutubeScreenMetrics 
     worldHeight: (YOUTUBE_IFRAME_HEIGHT * distanceFactor) / HTML_PX_PER_UNIT,
   };
 }
+
+export interface YoutubeCoverFrame {
+  /** Viewport (the screen opening) the cover box must fill. */
+  viewportW: number;
+  viewportH: number;
+  /** 16:9 iframe box that covers the viewport (cropped by `overflow: hidden`). */
+  iframeWidth: number;
+  iframeHeight: number;
+  /** Centering offsets (negative = box overflows each edge symmetrically). */
+  offsetX: number;
+  offsetY: number;
+}
+
+/**
+ * Inner 16:9 iframe that COVERs the 2.39:1 viewport edge-to-edge — a real
+ * theater projection crops the picture, it never pillarboxes. The viewport
+ * clips the overflow, so with `overscan = 1.02` (default) the embed is
+ * 975 × 548 px inside the 956 × 400 opening: full width, no side bars, no
+ * baked-in 2.39:1 letterbox baked by a smaller box. At `overscan = 1` the
+ * minimum exact cover is 956 × 538.
+ */
+export function computeYoutubeCoverFrame(
+  viewportW = YOUTUBE_IFRAME_WIDTH,
+  viewportH = YOUTUBE_IFRAME_HEIGHT,
+  overscan = 1.02
+): YoutubeCoverFrame {
+  const iframeWidth = Math.round(viewportW * overscan);
+  const iframeHeight = Math.round(iframeWidth / (16 / 9));
+  return {
+    viewportW,
+    viewportH,
+    iframeWidth,
+    iframeHeight,
+    offsetX: (viewportW - iframeWidth) / 2,
+    offsetY: (viewportH - iframeHeight) / 2,
+  };
+}
+
+export interface CoverUv {
+  repeatX: number;
+  repeatY: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+/**
+ * Cover-fit UVs for a video texture on the screen plane: the picture is
+ * cropped (never stretched, never letterboxed/pillarboxed) to fill W × H.
+ * A 16:9 MP4 on the 2.39:1 screen trims top/bottom (`repeatY < 1`); a
+ * wider-than-screen source trims the sides (`repeatX < 1`). Offsets keep
+ * the crop centred, and ClampToEdgeWrapping makes the sampling exact.
+ */
+export function computeCoverUv(videoAspect: number, screenAspect: number): CoverUv {
+  if (videoAspect < screenAspect) {
+    const r = videoAspect / screenAspect;
+    return { repeatX: 1, repeatY: r, offsetX: 0, offsetY: (1 - r) / 2 };
+  }
+  const r = screenAspect / videoAspect;
+  return { repeatX: r, repeatY: 1, offsetX: (1 - r) / 2, offsetY: 0 };
+}
