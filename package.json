@@ -12,7 +12,8 @@
     "test": "npm run test:logic && npm run test:engine",
     "test:engine": "vitest run",
     "bench": "tsx scripts/benchmark-engine.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:production-api": "node test/integration/production-api.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",

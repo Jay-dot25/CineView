@@ -15,6 +15,6 @@ export const useAuthStore = create<State>((set,get) => ({
   user:null, checked:false, reservations:[],
   refresh: async () => { try { const r=await fetch('/api/auth/me',{cache:'no-store'}); const data=await r.json(); set({user:r.ok ? data.user : null,checked:true}); if(r.ok) await get().loadReservations(); } catch { set({checked:true}); } },
   loadReservations: async () => { const r=await fetch('/api/seats?reservations=1',{cache:'no-store'}); if(r.ok) {const data=await r.json(); set({reservations:data.bookings});} },
-  authenticate: async (email,password,register) => { if(register) await authPost('register',{email,password}); const data=await authPost('login',{email,password}); set({user:data.user,checked:true}); void get().loadReservations().catch(()=>{}); },
+  authenticate: async (email,password,register) => { if(register) await authPost('register',{email,password}); await authPost('login',{email,password}); const response=await fetch('/api/auth/me',{cache:'no-store'}); const data=await response.json(); if(!response.ok || !data.user) throw new Error('Sign-in session could not be established. Check your browser cookie settings and connection.'); set({user:data.user,checked:true}); void get().loadReservations().catch(()=>{}); },
   signOut: async () => { await authPost('logout',{}); set({user:null,checked:true,reservations:[]}); },
 }));

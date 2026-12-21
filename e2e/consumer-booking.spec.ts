@@ -31,7 +31,13 @@ test('hall exploration, isolated group preview and sandbox booking lifecycle',as
  await dialog.getByRole('button',{name:'New here? Register'}).click();
  const email=`e2e-${Date.now()}-${Math.random().toString(36).slice(2)}@example.test`;
  await dialog.getByLabel('Email').fill(email);await dialog.getByLabel('Password').fill('Browser-test-password-2026!');
+ const registerResponse=page.waitForResponse(r=>r.url().endsWith('/api/auth/register') && r.request().method()==='POST');
+ const loginResponse=page.waitForResponse(r=>r.url().endsWith('/api/auth/login') && r.request().method()==='POST');
+ const lockResponse=page.waitForResponse(r=>r.url().endsWith('/api/seats') && r.request().method()==='POST');
  await dialog.getByRole('button',{name:'Register and sign in'}).click();
+ const registration=await registerResponse;expect(registration.status(),`Registration failed: ${await registration.text()}`).toBe(201);
+ const login=await loginResponse;expect(login.status(),`Sign-in failed: ${await login.text()}`).toBe(200);
+ const lock=await lockResponse;expect(lock.status(),`Seat hold failed: ${await lock.text()}`).toBe(200);
  await expect(dialog.getByLabel(/Sandbox Payment/)).toBeVisible({timeout:30_000});
  await dialog.getByLabel(/Sandbox Payment/).selectOption('declined');
  await dialog.getByRole('button',{name:'Confirm demo booking'}).click();

@@ -14,7 +14,17 @@ export function rateLimit(request: NextRequest, scope: string, max = 20) {
 }
 export function checkOrigin(request: NextRequest) {
   const origin = request.headers.get('origin');
-  if (origin && origin !== request.nextUrl.origin) throw new AuthError(403, 'Invalid origin');
+  if (!origin) return;
+  // nextUrl uses Next's internal bind hostname and normalizes loopback addresses;
+  // neither is necessarily the host the browser actually requested. Compare to
+  // the Host header instead. Proxies must preserve Host and sanitize forwarded
+  // protocol; they must also reject unrecognized hosts at the edge.
+  const host = request.headers.get('host');
+  if (!host || /[\s\/\\@,?#]/.test(host)) throw new AuthError(403, 'Invalid origin');
+  let expected: URL;
+  try { expected = new URL(`${request.nextUrl.protocol}//${host}`); }
+  catch { throw new AuthError(403, 'Invalid origin'); }
+  if (!['http:', 'https:'].includes(expected.protocol) || origin !== expected.origin) throw new AuthError(403, 'Invalid origin');
 }
 export function authError(error: unknown) {
   if (error instanceof AuthError) return NextResponse.json({ error: error.message }, { status: error.status });
