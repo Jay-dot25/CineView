@@ -12,6 +12,7 @@ import * as THREE from "three";
 import { useBookingStore } from "@/store/useBookingStore";
 import { scaledScreen } from "@/config/theatreGeometry";
 import { createScreenGeometry } from "@/engine/auditorium/renderGeometry";
+import { SCREEN_ASSEMBLY } from "@/engine/auditorium/screenStage";
 
 const PUBLIC_SAMPLE =
   "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4";
@@ -87,7 +88,7 @@ function YoutubeScreen({
            DOM. Keep the screen just above the canvas, well under the HUD. */
         zIndexRange={[1, 5]}
         distanceFactor={distanceFactor}
-        position={[0, centerY, 0.01]}
+        position={[0, centerY, SCREEN_ASSEMBLY.iframeZ]}
         pointerEvents="none"
         wrapperClass="pointer-events-none"
         style={{
@@ -235,7 +236,10 @@ export default function Screen3D() {
   const width=layout && specScreen ? Math.min(specScreen.width*screenScale,layout.width-0.6) : 0;
   const active = specScreen && layout ? {width,height:width*specScreen.height/specScreen.width,bottom:specScreen.bottomElevation,center:{x:0,y:specScreen.bottomElevation+width*specScreen.height/specScreen.width/2,z:specScreen.z}} : legacy;
   const arc = useMemo(()=>specScreen?.kind==='curved' && width>0 ? createScreenGeometry({...specScreen,width,height:width*specScreen.height/specScreen.width,curvatureRadius:specScreen.curvatureRadius! * width/specScreen.width}) : null,[specScreen,width]);
+  const maskBand = useMemo(()=>specScreen?.kind==='curved' && width>0 ? createScreenGeometry({...specScreen,width,height:SCREEN_ASSEMBLY.maskWidth,curvatureRadius:specScreen.curvatureRadius! * width/specScreen.width}) : null,[specScreen,width]);
+  const edgeDepth=specScreen?.kind==='curved' && width>0 ? (()=>{const r=specScreen.curvatureRadius! * width/specScreen.width;return r-Math.sqrt(Math.max(0,r*r-width*width/4));})() : 0;
   useEffect(()=>()=>arc?.dispose(),[arc]);
+  useEffect(()=>()=>maskBand?.dispose(),[maskBand]);
   useEffect(()=>()=>{videoTex?.dispose();if(video){video.pause();video.removeAttribute('src');video.load();}},[videoTex,video]);
   useEffect(()=>()=>canvasTex.dispose(),[canvasTex]);
   const SCREEN = layout && active
@@ -338,11 +342,21 @@ export default function Screen3D() {
   return (
     SCREEN && (
     <group position={[0, SCREEN_CENTER.y, SCREEN.z]}>
-      {/* Dark frame around the screen */}
-      <mesh position={[0, 0, -0.02]}>
-        <planeGeometry args={[SCREEN.width + 1.2, SCREEN.height + 1.2]} />
-        <meshStandardMaterial color="#04060c" roughness={1} side={2} />
+      {/* The backing tracks the same surface, 4 mm behind the picture. */}
+      <mesh position={[0,0,SCREEN_ASSEMBLY.backingZ]} geometry={arc ?? undefined}>
+        {!arc && <planeGeometry args={[SCREEN.width,SCREEN.height]} />}
+        <meshStandardMaterial color="#08080a" roughness={1} side={2} />
       </mesh>
+      {/* Matte velvet masking: the front edge is only 12 mm forward of the picture. */}
+      {[-1,1].map(side=><group key={side}>
+        <mesh position={[side*(SCREEN.width/2+SCREEN_ASSEMBLY.maskWidth/2),0,edgeDepth+SCREEN_ASSEMBLY.maskFrontZ-0.015]}>
+          <boxGeometry args={[SCREEN_ASSEMBLY.maskWidth,SCREEN.height+2*SCREEN_ASSEMBLY.maskWidth,0.03]}/><meshStandardMaterial color="#0c0a0d" roughness={1}/>
+        </mesh>
+        <mesh position={[0,side*(SCREEN.height/2+SCREEN_ASSEMBLY.maskWidth/2),SCREEN_ASSEMBLY.maskFrontZ]} geometry={maskBand ?? undefined}>
+          {!maskBand && <planeGeometry args={[SCREEN.width,SCREEN_ASSEMBLY.maskWidth]}/>}
+          <meshStandardMaterial color="#0c0a0d" roughness={1} side={2}/>
+        </mesh>
+      </group>)}
 
       {/* The screen itself. With a YouTube trailer the plane goes matte
           black — the perspective-aligned iframe above is the picture. */}

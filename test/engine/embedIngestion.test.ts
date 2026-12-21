@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { embedLayoutError, isEmbedLayoutPayload, isLoadLayoutMessage, type EmbedLayoutPayload } from '@/embed/bridge';
 import { screeningFromPayload } from '@/embed/embedScreening';
 import { payloadToGrid } from '@/embed/payloadToGrid';
+import { stageApron, SCREEN_ASSEMBLY } from '@/engine/auditorium/screenStage';
+import { CHAIR_SPECS, headrestTop } from '@/engine/viewing/chairGeometry';
 import liveKonva from '../fixtures/bms-live-konva.json';
 
 const layout:EmbedLayoutPayload={movieTitle:'Test',theatreInfo:'Live hall · 7:00 PM',screenPosition:'bottom',screenName:'Screen 1',tiers:[{name:'Gold',price:200,rowLabels:['A','B']}],rows:[
@@ -32,6 +34,22 @@ describe('captured BookMyShow Konva payload',()=>{
 });
 
 describe('stateless embed layout validation and ingestion',()=>{
+ it('places the synthetic picture and apron in front of the first row',()=>{
+  const screening=screeningFromPayload(layout), {screenZ,screenBottom,slots}=screening.layout;
+  const first=slots.filter(slot=>slot.entry.kind==='row').sort((a,b)=>a.z-b.z)[0];
+  expect(first.z-screenZ).toBeGreaterThanOrEqual(3.8);
+  expect(first.z-screenZ).toBeCloseTo(4.8);
+  expect(screenBottom-first.y).toBeGreaterThanOrEqual(1.5);
+  expect(screenBottom-first.y).toBeLessThanOrEqual(1.8);
+  expect(screenBottom).toBeGreaterThan(first.y+Math.max(...Object.values(CHAIR_SPECS).map(headrestTop)));
+  const apron=stageApron(screenZ,first.z-first.depth/2);
+  expect(apron.depth).toBeGreaterThan(0);expect(apron.end).toBeLessThan(first.z-first.depth/2);
+  expect(Math.abs(SCREEN_ASSEMBLY.backingZ-SCREEN_ASSEMBLY.pictureZ)).toBeLessThanOrEqual(0.015);
+  expect(Math.abs(SCREEN_ASSEMBLY.iframeZ-SCREEN_ASSEMBLY.pictureZ)).toBeLessThanOrEqual(0.015);
+  expect(Math.abs(SCREEN_ASSEMBLY.maskFrontZ-SCREEN_ASSEMBLY.pictureZ)).toBeLessThanOrEqual(0.015);
+  expect(Math.abs(SCREEN_ASSEMBLY.iframeZ-SCREEN_ASSEMBLY.backingZ)).toBeLessThanOrEqual(0.015);
+  expect(screening.layout.ceilFront).toBeGreaterThan(screenBottom+screening.layout.screenHeight*1.3+SCREEN_ASSEMBLY.maskWidth);
+ });
  it('preserves aisle gaps, source statuses, selected seats and price without a database',()=>{
   expect(isLoadLayoutMessage({type:'CINEVIEW_LOAD_LAYOUT',payload:layout})).toBe(true);
   const screening=screeningFromPayload(layout),a1=screening.seats.find(s=>s.id==='A-1')!,a2=screening.seats.find(s=>s.id==='A-2')!;

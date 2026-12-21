@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import StudioWorkspace from '@/components/studio/StudioWorkspace';
 import ViewerShell from '@/components/viewer/ViewerShell';
 import { useStudioStore } from '@/store/useStudioStore';
+import { useBookingStore } from '@/store/useBookingStore';
+import { screeningFromSpec } from '@/engine/auditorium/screening';
+import { AUDITORIUM_PRESETS } from '@/engine/auditorium/presets';
 
 vi.mock('next/dynamic',()=>({default:()=>()=>null}));
 vi.stubGlobal('React',React);
@@ -40,6 +43,11 @@ describe('Viewer graphics control',()=>{
   await act(async()=>{button('Details & tools').click();});
   expect(button('Details & tools').getAttribute('aria-expanded')).toBe('true');
   expect(container.querySelector('[aria-label="Seat details and tools"]')?.className).toContain('flex');
+  const seatSlider=container.querySelector<HTMLInputElement>('[aria-label="Eye height above row floor"]')!;
+  expect(seatSlider.min).toBe('0.75');expect(seatSlider.max).toBe('1.45');
+  await act(async()=>{useBookingStore.getState().loadScreeningObject(screeningFromSpec(AUDITORIUM_PRESETS['curved-dolby']));button('Analysis').click();});
+  const analysisSlider=container.querySelector<HTMLInputElement>('[aria-label="Custom seated eye height above row floor"]')!;
+  expect(analysisSlider.min).toBe('0.75');expect(analysisSlider.max).toBe('1.45');
   await act(async()=>{root.unmount();});
  });
 });

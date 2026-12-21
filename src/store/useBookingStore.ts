@@ -11,7 +11,7 @@ import type {
   Showtime,
   TicketData,
 } from "@/types";
-import { buildGridLayout, presetFromLayout, occupancyFor } from "@/config/theatreGeometry";
+import { buildGridLayout, presetFromLayout, occupancyFor, SYNTHETIC_STAGE } from "@/config/theatreGeometry";
 import { CURRENCY, getGrid, getMovie, getShowtime, getTheatre } from "@/data/vijayawadaData";
 import {
   findBestAvailable,
@@ -109,7 +109,9 @@ export function screeningFromGrid(
     grid,
     showtime.id,
     opts.occupancy ?? 0,
-    { estimatedRiser: opts.embed ? grid.riserHeight : undefined }
+    { estimatedRiser: opts.embed ? grid.riserHeight : undefined,
+      firstRowSetback: opts.embed ? SYNTHETIC_STAGE.firstRowSetback : undefined,
+      screenBottom: opts.embed ? SYNTHETIC_STAGE.screenBottom : undefined }
   );
 
   // Externally scraped statuses win over the generated occupancy pattern: the
@@ -801,7 +803,7 @@ export const useBookingStore = create<BookingState>((set, get) => ({
   },
   toggleCompare: () => set((s) => ({ compareOpen: !s.compareOpen })),
   setViewingEnabled: enabled => set({viewingEnabled:enabled}),
-  setViewerProfile: profile => { if(Number.isFinite(profile.seatedEyeHeightM) && profile.seatedEyeHeightM>=0.5 && profile.seatedEyeHeightM<=1.5) set({viewerProfile:{...profile}}); },
+  setViewerProfile: profile => { if(Number.isFinite(profile.seatedEyeHeightM) && profile.seatedEyeHeightM>=0.75 && profile.seatedEyeHeightM<=1.45) set({viewerProfile:{...profile}}); },
   setRecommendationProfileId: id => {if(Object.prototype.hasOwnProperty.call(PROFILE_WEIGHTS,id)) set({recommendationProfileId:id,customWeights:{}});},
   setCustomWeight: (key,value) => set(s=>{
     if(!Object.prototype.hasOwnProperty.call(PROFILE_WEIGHTS[s.recommendationProfileId],key) || !Number.isFinite(value) || value<0 || value>20) return {};

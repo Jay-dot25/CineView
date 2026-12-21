@@ -53,6 +53,13 @@ describe('chair geometry and synthetic stadium rake',()=>{
   expect(result.metrics.sightlineClearanceM!.value).toBeGreaterThan(0);
   expect(result.metrics.screenVisibilityPct.value).toBe(100);
  });
+ it('keeps the estimated front-row screen above the chairs and set back from their anchors',()=>{
+  const hall=syntheticHall(),front=hall.seats.reduce((a,b)=>a.z<b.z?a:b);
+  expect(front.z-hall.layout.screenZ).toBeCloseTo(4.8);
+  expect(front.z-hall.layout.screenZ).toBeGreaterThanOrEqual(3.8);
+  expect(hall.layout.screenBottom-front.y).toBeCloseTo(1.65);
+  expect(hall.layout.screenBottom).toBeGreaterThan(front.y+headrestTop(CHAIR_SPECS[front.category]));
+ });
  it('clears the front backrest at the child preset in synthetic mid-hall rows',()=>{
   const hall=syntheticHall(),context=viewingContext(hall,VIEWER_PROFILES.child).context;
   for(const [row,label] of [['G','6'],['H','3'],['H','6']]) {

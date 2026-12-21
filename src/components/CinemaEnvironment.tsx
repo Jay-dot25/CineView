@@ -6,6 +6,7 @@ import { scaledScreen } from "@/config/theatreGeometry";
 import { UNIC } from "@/config/theatreConfig";
 import { useBookingStore } from "@/store/useBookingStore";
 import SpecEnvironment from "./SpecEnvironment";
+import Proscenium from "./Proscenium";
 
 /**
  * ---------------------------------------------------------------------------
@@ -179,6 +180,9 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
         </>
       )}
 
+      {/* A soft graze keeps the acoustic side panels legible in Seat View. */}
+      {[-1,1].map(side=><pointLight key={`side-fill-${side}`} position={[side*(halfW-0.8),ceiling*0.55,layout.centerZ]} intensity={8} distance={Math.max(8,layout.depth*0.75)} decay={2} color="#d2b3a2"/>)}
+
       {/* ---------------------------------------------------------------- */}
       {/* Screen bounce — the primary light source                         */}
       {/* ---------------------------------------------------------------- */}
@@ -341,7 +345,7 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
               receiveShadow
             >
               <boxGeometry args={[0.5, ceiling, layout.depth]} />
-              <meshStandardMaterial color="#0d0f14" roughness={0.94} envMapIntensity={0.08} />
+              <meshStandardMaterial color="#24232b" roughness={0.94} envMapIntensity={0.08} />
             </mesh>
 
             {panels
@@ -354,7 +358,7 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
                 >
                   <boxGeometry args={[0.06, ceiling * 0.72, 1.9]} />
                   <meshStandardMaterial
-                    color={i % 2 === 0 ? "#1b1e26" : "#191c23"}
+                    color={i % 2 === 0 ? "#34323a" : "#2b2b34"}
                     roughness={0.82}
                   />
                 </mesh>
@@ -445,6 +449,9 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
       {/* ---------------------------------------------------------------- */}
       {showCeiling && (
         <>
+          {[-1,1].map(side=><mesh key={`cove-${side}`} position={[side*(halfW-0.45),ceilAt(layout.centerZ)-0.12,layout.centerZ]} rotation={[-Math.atan(ceilSlope),0,0]}>
+            <boxGeometry args={[0.035,0.025,layout.depth-1]}/><meshStandardMaterial color="#82634e" emissive="#b18466" emissiveIntensity={0.28} toneMapped={false}/>
+          </mesh>)}
           {/* Sloped acoustic ceiling: ceilFront at the screen wall rising to
               ceilRear over the back of the house — the UNIC envelope plane. */}
           <mesh
@@ -488,26 +495,7 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
         <boxGeometry args={[layout.width + 1.6, ceiling, 0.5]} />
         <meshStandardMaterial color="#080a0f" roughness={0.96} envMapIntensity={0.08} />
       </mesh>
-      {/* Stage masking: dark matte acoustic velvet under the screen — the
-          old glowing yellow bar is gone. Only a whisper of the picture's
-          light catches the top edge of the stage. */}
-      <mesh
-        position={[0, layout.screenBottom - 0.3, layout.screenZ + 0.1]}
-      >
-        <boxGeometry args={[screen.width + 2, 0.1, 0.45]} />
-        <meshStandardMaterial color="#0b0c10" roughness={0.98} metalness={0} />
-      </mesh>
-      <mesh
-        position={[0, layout.screenBottom - 0.245, layout.screenZ + 0.12]}
-      >
-        <boxGeometry args={[screen.width + 1.7, 0.014, 0.4]} />
-        <meshStandardMaterial
-          color="#16202c"
-          emissive="#8fb7e8"
-          emissiveIntensity={0.12}
-          roughness={0.92}
-        />
-      </mesh>
+      <Proscenium width={layout.width} height={ceiling} screenWidth={screen.width} screenBottom={screen.bottom} screenZ={layout.screenZ} firstRowFrontZ={Math.min(...seatSlotsAll.map(slot=>slot.z-slot.depth/2))}/>
     </group>
   );
 }

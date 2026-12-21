@@ -9,7 +9,9 @@ import { payloadToGrid } from "./payloadToGrid";
  *
  * The `Showtime` here is synthetic, there is no catalogue entry for someone
  * else's booking page, but every field is filled so the HUD, ticket and 3D
- * header keep working unchanged.
+ * header keep working unchanged. The shared grid adapter applies the
+ * explicitly estimated synthetic stage, screen height and rake; none of these
+ * dimensions are extracted measurements of the live venue.
  */
 export function screeningFromPayload(payload: EmbedLayoutPayload): Screening {
   const { grid, extras, statuses, sourceToGrid } = payloadToGrid(payload);
