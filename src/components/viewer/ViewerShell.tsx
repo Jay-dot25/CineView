@@ -327,8 +327,12 @@ export default function ViewerShell({
         )}
       </div>
 
-      <ExperienceIntelligence />
-      <ViewingControls />
+      {/* Keep expanded analysis sections from consuming the viewer and forcing
+          its bottom-anchored booking HUD up into the graphics toolbar. */}
+      <div className="max-h-[40%] shrink-0 overflow-y-auto">
+        <ExperienceIntelligence />
+        <ViewingControls />
+      </div>
       {/* ------------------------- mobile pane switcher ------------------------ */}
       {hasMap && (
         <div className="z-20 flex shrink-0 border-t border-ink-700 bg-ink-900 md:hidden">

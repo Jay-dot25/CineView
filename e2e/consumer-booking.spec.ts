@@ -21,7 +21,11 @@ test('hall exploration, isolated group preview and sandbox booking lifecycle',as
  const toggle=page.getByRole('button',{name:'Enable 3D'});
  const toggleBox=await toggle.boundingBox(),proceedBox=await proceed.boundingBox();
  expect(toggleBox).not.toBeNull();expect(proceedBox).not.toBeNull();
- expect(toggleBox!.y+toggleBox!.height).toBeLessThanOrEqual(proceedBox!.y);
+ expect(
+  toggleBox!.x+toggleBox!.width<=proceedBox!.x || proceedBox!.x+proceedBox!.width<=toggleBox!.x ||
+  toggleBox!.y+toggleBox!.height<=proceedBox!.y || proceedBox!.y+proceedBox!.height<=toggleBox!.y,
+  `Graphics toggle ${JSON.stringify(toggleBox)} must not overlap Proceed ${JSON.stringify(proceedBox)}`,
+ ).toBe(true);
  await proceed.click();
  const dialog=page.getByRole('dialog',{name:'Confirm booking'});await expect(dialog).toBeVisible();
  await dialog.getByRole('button',{name:'New here? Register'}).click();
