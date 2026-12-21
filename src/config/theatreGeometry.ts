@@ -278,6 +278,7 @@ export function seatMetrics(
  * first, the screen from the UNIC width equations, then the exact C-value
  * rake recursion — every platform height is the smallest 10 mm step that
  * keeps ≥150 mm of sightline clearance over the eyes of the row in front.
+ * Unsurveyed embed maps can instead opt into an estimated fixed stadium rise.
  *
  * Physical order (0 = front) drives the recursion regardless of how the
  * source grid lists its rows (BMS/District deliver back-to-front).
@@ -285,7 +286,8 @@ export function seatMetrics(
 export function buildGridLayout(
   grid: AuditoriumGrid,
   showtimeId?: string,
-  occupancy = 0.3
+  occupancy = 0.3,
+  options: { estimatedRiser?: number } = {}
 ): GridLayout {
   const { gridCols } = grid;
   const P = ergoParams(countSeats(grid));
@@ -489,7 +491,12 @@ export function buildGridLayout(
         screenBottom +
         ((eyePrev + UNIC.HEAD_C - screenBottom) * rowY[p]) / lastY -
         UNIC.EYE_H;
-      plat[p] = roundUp(Math.max(need, lastPlat));
+      // Synthetic embed maps have no measured elevations: use the explicitly
+      // estimated stadium step, not the catalogue's C-value design solver.
+      const rise = options.estimatedRiser;
+      plat[p] = rise !== undefined && Number.isFinite(rise) && rise >= 0
+        ? roundUp(lastPlat + rise)
+        : roundUp(Math.max(need, lastPlat));
     }
 
     const riser = p > 0 ? r3(plat[p] - plat[lastP]) : 0;

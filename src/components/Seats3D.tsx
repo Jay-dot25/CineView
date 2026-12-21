@@ -4,7 +4,8 @@ import { isLookDrag } from "@/utils/seatLook";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { ThreeEvent } from "@react-three/fiber";
-import { SEAT_GEOMETRY } from "@/config/theatreConfig";
+import { CHAIR_SPECS, backHeight, headrestPillow, headrestTop, hideFocusedChair, type ChairSpec } from "@/engine/viewing/chairGeometry";
+export { CHAIR_SPECS, chairPanTop, backHeight, headrestPillow, headrestTop } from "@/engine/viewing/chairGeometry";
 import { limb, loftGeometry, merge, slab } from "@/utils/proceduralGeometry";
 import { acousticView } from "@/engine/intelligence/viewModels";
 import { useBookingStore } from "@/store/useBookingStore";
@@ -57,90 +58,6 @@ function hashString(s: string) {
 /* ------------------------------------------------------------------ */
 /* Chair definition                                                    */
 /* ------------------------------------------------------------------ */
-
-type SeatFinish = "fabric" | "leather" | "velvet";
-
-export interface ChairSpec {
-  tier: SeatCategory;
-  width: number;
-  depth: number;
-  finish: SeatFinish;
-  /** Backrest recline in radians (positive tilts the head rearwards). */
-  recline: number;
-  /** Padded calf-rest + warm under-glow (recliners). */
-  luxe: boolean;
-  /** Seat pan height above the riser. */
-  panY: number;
-}
-
-export const CHAIR_SPECS: Record<SeatCategory, ChairSpec> = {
-  // Woven crimson cinema fabric, classic straight-back.
-  Normal: {
-    tier: "Normal",
-    width: 0.52,
-    depth: 0.6,
-    finish: "fabric",
-    recline: 0.15,
-    luxe: false,
-    panY: SEAT_GEOMETRY.seatHeight,
-  },
-  Executive: {
-    tier: "Executive",
-    width: 0.53,
-    depth: 0.62,
-    finish: "fabric",
-    recline: 0.17,
-    luxe: false,
-    panY: SEAT_GEOMETRY.seatHeight,
-  },
-  // Dark charcoal stitched leather, slightly deeper and more relaxed.
-  Premium: {
-    tier: "Premium",
-    width: 0.53,
-    depth: 0.66,
-    finish: "leather",
-    recline: 0.2,
-    luxe: false,
-    panY: SEAT_GEOMETRY.seatHeight - 0.01,
-  },
-  // Wide plush espresso leather armchair with calf-rest.
-  Recliner: {
-    tier: "Recliner",
-    width: 0.74,
-    depth: 0.94,
-    finish: "velvet",
-    recline: 0.34,
-    luxe: true,
-    panY: SEAT_GEOMETRY.seatHeight - 0.02,
-  },
-};
-
-/** Seat-pan top height above the riser for a chair. */
-export function chairPanTop(spec: ChairSpec): number {
-  return spec.panY + 0.02;
-}
-
-/**
- * Backrest height above the seat pan (mirrors `chairParts`).
- *
- * These are tuned so the *top of the headrest in the row in front stays below
- * a seated eye*, the classic cinema sightline rule. With a 0.24 m rake in
- * Screen 3 that is tight, so recliner backs stop just under the crown rather
- * than towering over it.
- */
-export function backHeight(spec: ChairSpec): number {
-  return spec.finish === "velvet" ? 0.66 : spec.finish === "leather" ? 0.72 : 0.7;
-}
-
-/** Oversized pillow pad added above the backrest (recliners only). */
-export function headrestPillow(spec: ChairSpec): number {
-  return spec.finish === "velvet" ? 0.18 : 0.06;
-}
-
-/** Top of the headrest above the riser (used to float seat tags). */
-export function headrestTop(spec: ChairSpec): number {
-  return chairPanTop(spec) + backHeight(spec) + headrestPillow(spec);
-}
 
 /**
  * The parts a chair is made of. Each entry becomes one InstancedMesh, so all
@@ -263,7 +180,7 @@ export function chairParts(spec: ChairSpec): ChairPart[] {
         g.rotateX(-tilt * 0.7);
         g.translate(
           side * W * 0.2,
-          crownY + pillow * 0.42,
+          crownY + pillow * 0.42 - 0.015,
           backZ + (crownY - pivotY) * Math.tan(tilt) * 0.9
         );
         return g;
@@ -451,24 +368,19 @@ function ChairSet({ seats, category, acousticColors }: ChairSetProps) {
 
   const toggleSeat = useBookingStore((s) => s.toggleSeat);
   const setHovered = useBookingStore((s) => s.setHovered);
-  const hoveredId = useBookingStore((s) => s.hoveredSeatId);
-  const seatedId = useBookingStore((s) => s.cameraMode === "firstPerson" ? s.focusedSeatId : null);
+  const seatedId = useBookingStore((s) => s.cameraMode === "firstPerson" ? (s.focusedSeatId ?? s.selectedSeatIds[0] ?? null) : null);
 
-  // Place every part instance at its seat (plus a whisper of per-seat jitter so
-  // a row never looks machine-perfect), then lift the hovered chair slightly.
+  // The focused chair is entirely hidden in Seat View, preventing near-plane
+  // clipping at any eye height; other instances stay at their modeled pose.
   useLayoutEffect(() => {
-    const hoveredIdx = hoveredId
-      ? seats.findIndex((s) => s.id === hoveredId)
-      : -1;
     seats.forEach((s, i) => {
-      const jitter = ((hashString(s.id) % 1000) / 1000 - 0.5) * 0.012;
-      const lift = i === hoveredIdx ? 1.006 : 1;
-      dummy.position.set(s.x, s.y, s.z + jitter);
+      const lift = 1;
+      dummy.position.set(s.x, s.y, s.z);
       dummy.rotation.set(0, s.yaw ?? 0, 0);
       dummy.scale.set(lift, lift, lift);
       dummy.updateMatrix();
       parts.forEach((p) => {
-        if (s.id === seatedId && p.name === "backrest") {
+        if (hideFocusedChair(s.id, seatedId)) {
           dummy.scale.set(0, 0, 0);
           dummy.updateMatrix();
           refs.current[p.name]?.setMatrixAt(i, dummy.matrix);
@@ -480,7 +392,7 @@ function ChairSet({ seats, category, acousticColors }: ChairSetProps) {
     Object.values(refs.current).forEach((m) => {
       if (m) m.instanceMatrix.needsUpdate = true;
     });
-  }, [seats, parts, hoveredId, seatedId]);
+  }, [seats, parts, seatedId]);
 
   useLayoutEffect(()=>{
     const color=new THREE.Color();

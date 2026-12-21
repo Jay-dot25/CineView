@@ -108,7 +108,8 @@ export function screeningFromGrid(
   const rawLayout = buildGridLayout(
     grid,
     showtime.id,
-    opts.occupancy ?? 0
+    opts.occupancy ?? 0,
+    { estimatedRiser: opts.embed ? grid.riserHeight : undefined }
   );
 
   // Externally scraped statuses win over the generated occupancy pattern: the
