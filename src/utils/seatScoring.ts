@@ -1,6 +1,7 @@
 import type { Seat, SeatScore, ScreenPreset } from "@/types";
 import { EYE_ABOVE_FLOOR, SEAT_GEOMETRY } from "@/config/theatreConfig";
-import { seatMetrics } from "@/config/theatreGeometry";
+import { classifyComfort, seatMetrics } from "@/config/theatreGeometry";
+import { calculateOptics, legacyCompositeScore, type OpticalContext } from "@/engine/viewing/optics";
 
 /** Platform height of a preset row — the exact solved rake when present. */
 function rowFloorY(preset: ScreenPreset, rowIndex: number): number {
@@ -227,40 +228,6 @@ function findObstruction(seat: Seat, allSeats: Seat[], preset: Preset): boolean 
 
 const round1 = (v: number) => Math.round(v * 10) / 10;
 
-/**
- * Horizontal FOV band: 100 on the 40–55° sweet spot, 0 outside 30–80°,
- * linear ramps on both shoulders.
- */
-function bandFov(f: number): number {
-  if (f <= 30 || f >= 80) return 0;
-  if (f < 40) return ((f - 30) / 10) * 100;
-  if (f <= 55) return 100;
-  return ((80 - f) / 25) * 100;
-}
-
-/** Off-axis band: full marks inside 15°, zero from 35° outward. */
-function bandOff(o: number): number {
-  const a = Math.abs(o);
-  return a <= 15 ? 100 : a >= 35 ? 0 : ((35 - a) / 20) * 100;
-}
-
-/** Vertical-to-centre band: full marks inside 10°, zero from 30° outward. */
-function bandVertCenter(v: number): number {
-  const a = Math.abs(v);
-  return a <= 10 ? 100 : a >= 30 ? 0 : ((30 - a) / 20) * 100;
-}
-
-/** Vertical-top band: full marks up to 35°, zero from 50° outward. */
-function bandVertTop(v: number): number {
-  return v <= 35 ? 100 : v >= 50 ? 0 : ((50 - v) / 15) * 100;
-}
-
-/** C-value band: full marks at ≥150 mm, zero at ≤90 mm. Row 1 has no C. */
-function bandC(c: number | null): number {
-  if (c === null) return 100;
-  return c >= 150 ? 100 : c <= 90 ? 0 : ((c - 90) / 60) * 100;
-}
-
 /** The row in front of `seat`, with its exact platform + screen distance. */
 function prevRowOf(
   seat: Seat,
@@ -297,28 +264,34 @@ function prevRowOf(
 export function scoreSeat(
   seat: Seat,
   allSeats: Seat[],
-  preset: Preset
+  preset: Preset,
+  opticalContext?: OpticalContext
 ): SeatScore {
   const active = {
     width: preset.screen.width,
+    height: preset.screen.height,
     bottom: preset.screen.bottomElevation,
     z: preset.screen.z,
   };
-  const metrics = seatMetrics(
+  const legacyMetrics = seatMetrics(
     { x: seat.x, y: seat.y, z: seat.z },
     active,
     prevRowOf(seat, preset)
   );
-  const obstructed = findObstruction(seat, allSeats, preset);
+  const optical = opticalContext ? calculateOptics(opticalContext, seat) : undefined;
+  const m = optical?.metrics;
+  const adapted = m ? {
+    hfov:m.horizontalFovDeg.value, vertCenter:m.verticalTiltDeg.value, vertTop:m.verticalTiltTopDeg.value,
+    vertBottom:m.verticalTiltBottomDeg.value, offAxis:m.horizontalOffAxisDeg.value,
+    distortion:1/Math.cos(m.horizontalOffAxisDeg.value*Math.PI/180), cValueMm:null,
+    dist3D:m.viewingDistanceM.value,
+  } : null;
+  // The sampled bottom-ray clearance is not a C-value. Preserve null rather than
+  // presenting it as one when a rich context is supplied.
+  const metrics = adapted ? {...adapted,comfortClass:classifyComfort(adapted)} : legacyMetrics;
+  const obstructed = optical ? optical.metrics.screenVisibilityPct.value < 100 : findObstruction(seat, allSeats, preset);
 
-  const base =
-    0.3 * bandFov(metrics.hfov) +
-    0.25 * bandOff(metrics.offAxis) +
-    0.15 * bandVertCenter(metrics.vertCenter) +
-    0.15 * bandVertTop(metrics.vertTop) +
-    0.15 * bandC(metrics.cValueMm);
-
-  const score = Math.round(base * (obstructed ? 0.75 : 1));
+  const score = legacyCompositeScore(metrics, obstructed);
 
   return {
     score: clamp(score, 0, 100),
@@ -332,9 +305,9 @@ export function scoreSeat(
 }
 
 /** Score every seat, stamping `score` and the exact metrics onto the list. */
-export function scoreAllSeats(seats: Seat[], preset: Preset): Seat[] {
+export function scoreAllSeats(seats: Seat[], preset: Preset, opticalContext?: OpticalContext): Seat[] {
   return seats.map((s) => {
-    const sc = scoreSeat(s, seats, preset);
+    const sc = scoreSeat(s, seats, preset, opticalContext);
     return { ...s, score: sc.score, metrics: sc.metrics };
   });
 }

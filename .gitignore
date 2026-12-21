@@ -33,3 +33,13 @@ next-env.d.ts
 .embed-test-*/
 .ts-test-*/
 .cineview-test-tsconfig.json
+
+# local embedded database
+/.data/
+
+# Playwright output
+/playwright-report/
+/test-results/
+
+# Local deployment secrets
+.env

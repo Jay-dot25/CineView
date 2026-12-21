@@ -156,7 +156,7 @@ export function limb(
   return geom;
 }
 
-/** Merge indexed geometries that share position/normal/uv attributes. */
+/** Merge geometry inputs and dispose the consumed temporary geometries. */
 export function merge(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const prepared = list.map((g) => {
     const copy = g.index ? g.toNonIndexed() : g;
@@ -195,5 +195,7 @@ export function merge(list: THREE.BufferGeometry[]): THREE.BufferGeometry {
   geom.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
   geom.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
   geom.computeBoundingSphere();
+  // Inputs are temporary and this function takes ownership of them.
+  new Set([...list, ...prepared]).forEach(g => g.dispose());
   return geom;
 }

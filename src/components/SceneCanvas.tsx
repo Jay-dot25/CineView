@@ -1,13 +1,18 @@
 "use client";
 
-import { useEffect } from "react";
+import { Component, useEffect, useState, type ReactNode } from "react";
+import { useLowGraphics, setLowGraphics, shouldMountWebGL } from "@/hooks/useGraphicsMode";
+import SeatMatrix, { ScreenBar } from "@/components/booking/SeatMatrix";
 import { Canvas, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { RectAreaLightUniformsLib, RoomEnvironment } from "three-stdlib";
 import CinemaEnvironment from "./CinemaEnvironment";
 import Screen3D from "./Screen3D";
 import Seats3D from "./Seats3D";
+import Intelligence3D from "./Intelligence3D";
 import CameraRig from "./CameraRig";
+import ImportedModel, { type ModelState } from "./ImportedModel";
+import ImportModelPanel from "./ImportModelPanel";
 import { useBookingStore } from "@/store/useBookingStore";
 
 /**
@@ -66,11 +71,13 @@ function RoomAtmosphere() {
  * this, a one-finger drag on a phone scrolls the booking page and the camera
  * never moves.
  */
-function TouchGuard() {
+function TouchGuard({ onContextLost }: { onContextLost: () => void }) {
   const gl = useThree((s) => s.gl);
 
   useEffect(() => {
     const el = gl.domElement;
+    const lost = (e: Event) => { e.preventDefault(); onContextLost(); };
+    el.addEventListener("webglcontextlost", lost);
     const prev = el.style.touchAction;
     el.style.touchAction = "none";
     // Two-finger gestures must not zoom the viewport either.
@@ -79,15 +86,44 @@ function TouchGuard() {
     };
     el.addEventListener("touchmove", stop, { passive: false });
     return () => {
+      el.removeEventListener("webglcontextlost", lost);
       el.style.touchAction = prev;
       el.removeEventListener("touchmove", stop);
     };
-  }, [gl]);
+  }, [gl, onContextLost]);
 
   return null;
 }
 
+function MapFallback({low=false}:{low?:boolean}) {
+  const layout = useBookingStore((s) => s.screening?.layout ?? null);
+  const spec = useBookingStore((s) => s.screening?.spec);
+  const selected = useBookingStore((s) => s.selectedSeatIds);
+  const toggle = useBookingStore((s) => s.toggleSeat);
+  return <div role="status" className="absolute inset-0 z-0 overflow-auto bg-paper-100 p-4 text-slate-800">
+    <p className="mb-3">{low?"2D-only mode is active.":"3D is unavailable. Use the 2D seat map below."}</p>
+    <ScreenBar label="Screen this way" curved={spec?.screen.kind === "curved"} />
+    {layout ? <SeatMatrix layout={layout} spec={spec} selectedIds={selected} onToggle={toggle} /> : <p>Seat map unavailable.</p>}
+  </div>;
+}
+
+class WebGLBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() { return this.state.failed ? <MapFallback /> : this.props.children; }
+}
+
 export default function SceneCanvas() {
+  const [lost, setLost] = useState(false);
+  const low = useLowGraphics();
+  return <div className="relative h-full"><button type="button" aria-pressed={low} onClick={()=>setLowGraphics(!low)} className="absolute right-3 bottom-3 z-50 rounded border border-slate-500 bg-slate-900 px-3 py-2 text-xs text-white">{low?'Enable 3D':'2D Only / Low-Graphics Mode'}</button>{shouldMountWebGL(low,lost)?<WebGLBoundary><Scene onContextLost={() => setLost(true)} /></WebGLBoundary>:<MapFallback low={low} />}</div>;
+}
+
+function Scene({ onContextLost }: { onContextLost: () => void }) {
+  const [model, setModel] = useState<ModelState | null>(null);
+  const layout = useBookingStore(s=>s.screening?.layout);
+  const showtimeId = useBookingStore(s=>s.showtimeId);
+  useEffect(()=>{setModel(null);},[showtimeId]);
   return (
     // Own stacking layer (z-0 + isolate): drei's transformed <Html> screen
     // lives inside this subtree, so its zIndexRange [1, 5] can only order it
@@ -95,10 +131,12 @@ export default function SceneCanvas() {
     // and the floating bar can never be buried under the screen's DOM again.
     <div className="relative isolate z-0 h-full overflow-hidden">
       <Canvas
+        fallback={<MapFallback />}
         shadows
-        dpr={[1, 2]}
+        dpr={[1, 1.5]}
         gl={{
           antialias: true,
+          powerPreference: "low-power",
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.05,
         }}
@@ -109,11 +147,14 @@ export default function SceneCanvas() {
         <StudioEnvironment />
 
         <CinemaEnvironment />
+        {model && <ImportedModel model={model} />}
         <Screen3D />
         <Seats3D />
+        <Intelligence3D />
         <CameraRig />
-        <TouchGuard />
+        <TouchGuard onContextLost={onContextLost} />
       </Canvas>
+      <ImportModelPanel showtimeId={showtimeId} model={model} setModel={setModel} room={{width:layout?.width ?? 20,depth:layout?.depth ?? 30,height:layout?.ceilingHeight ?? 12}} />
     </div>
   );
 }

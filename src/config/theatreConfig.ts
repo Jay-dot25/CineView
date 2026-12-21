@@ -1,4 +1,6 @@
 import type { SeatCategory } from "@/types";
+import { AUDITORIUM_PRESETS } from "@/engine/auditorium/presets";
+import { generateSeatsFromSpec } from "@/engine/auditorium/generator";
 
 /**
  * ---------------------------------------------------------------------------
@@ -117,3 +119,14 @@ export const SEAT_COLORS: Record<string, string> = {
 };
 
 export const CURRENCY = "₹";
+
+/** Compatibility export for the flagship twin. Existing grid-based viewers
+ * continue using buildGridLayout; this adapter never changes their geometry. */
+export function buildSeats(): import('@/types').Seat[] {
+  return generateSeatsFromSpec(AUDITORIUM_PRESETS['imax-flagship']).map(s => ({
+    id:s.id, row:s.row, number:s.number, label:s.label,
+    category:s.category as import('@/types').SeatCategory, tier:s.tier,
+    tierLabel:s.tierLabel, price:s.price, gridCol:s.gridCol, gridRow:s.gridRow,
+    x:s.x, y:s.y, z:s.z, status:'available', score:0, best:false,
+  }));
+}

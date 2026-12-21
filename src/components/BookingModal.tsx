@@ -1,8 +1,11 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useBookingStore, selectionSummary } from "@/store/useBookingStore";
 import { CURRENCY } from "@/data/vijayawadaData";
+import { fetchSeats } from "@/lib/seatApi";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
+import AuthForm from "@/components/account/AuthForm";
 
 /** Deterministic SVG pattern generated from the ticket id. */
 function QrSvg({ value, size = 132 }: { value: string; size?: number }) {
@@ -44,7 +47,7 @@ function QrSvg({ value, size = 132 }: { value: string; size?: number }) {
       viewBox={`0 0 ${size} ${size}`}
       shapeRendering="crispEdges"
       role="img"
-      aria-label="Ticket reference pattern"
+      aria-label="Decorative pattern, not a QR code"
     >
       <rect width={size} height={size} fill="#F5F3EE" />
       {cells.flatMap((row, y) =>
@@ -71,6 +74,14 @@ export default function BookingModal() {
   const confirmBooking = useBookingStore((s) => s.confirmBooking);
   const dismissBooking = useBookingStore((s) => s.dismissBooking);
 
+  const dialogRef=useDialogFocus(booking.phase !== "idle",()=>{if(booking.phase==='modal')void cancelBooking();else if(['auth','error','confirmed'].includes(booking.phase))dismissBooking();});
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (booking.phase !== "modal") return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [booking.phase]);
   if (booking.phase === "idle") return null;
 
   const ticket = booking.ticket;
@@ -78,22 +89,42 @@ export default function BookingModal() {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/80 p-4">
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label="Confirm booking"
         className="w-full max-w-sm rounded-md border border-ink-600 bg-ink-800 p-5 shadow-overlay"
       >
-        {booking.phase === "locking" && (
+        {booking.phase === "auth" && <AuthForm onCancel={dismissBooking} onSuccess={()=>{ dismissBooking(); void useBookingStore.getState().openBooking(); }} />}
+        {(booking.phase === "locking" || booking.phase === "processing") && (
           <div className="py-10 text-center">
             <div className="mx-auto mb-3 h-5 w-5 border border-ink-500 border-t-crimson-400" />
-            <p className="text-[12px] text-slate-400">Holding your seats</p>
+            <p className="text-[12px] text-slate-400">Processing demo request…</p>
           </div>
         )}
 
         {booking.phase === "modal" && ticket === null && (
-          <ModalBody onConfirm={confirmBooking} onCancel={cancelBooking} />
+          <ModalBody onConfirm={confirmBooking} onCancel={cancelBooking} error={booking.error} remaining={Math.max(0, Math.ceil(((booking.expiresAtClient ?? now) - now) / 1000))} />
         )}
 
+        {booking.phase === "error" && (
+          <div role="alert" className="text-paper-50">
+            <p>{booking.error}</p>
+            <p className="mt-2 text-sm">{booking.uncertain ? "Outcome unknown. Refresh the page and check availability before trying again." : "Refresh availability or select different seats, then retry."}</p>
+            {!booking.uncertain && <button className="mt-4 mr-2 bg-crimson-600 px-4 py-2" onClick={async () => {
+              const showtime = booking.showtimeId;
+              if (!showtime) return;
+              const statuses = await fetchSeats(showtime);
+              if (!statuses || useBookingStore.getState().showtimeId !== showtime) return;
+              useBookingStore.getState().setSeatsStatus(statuses);
+              dismissBooking();
+              if (useBookingStore.getState().selectedSeatIds.length) void useBookingStore.getState().openBooking();
+            }}>Refresh and retry</button>}
+            {booking.uncertain && booking.key && booking.expiresAtClient && booking.expiresAtClient > now && <button className="mt-4 mr-2 bg-crimson-600 px-4 py-2" onClick={()=>void confirmBooking(booking.payment)}>Retry confirmation with same key</button>}
+            <button className="mt-4 bg-ink-600 px-4 py-2" onClick={dismissBooking}>Close</button>
+          </div>
+        )}
         {booking.phase === "confirmed" && ticket && (
           <TicketCard ticket={ticket} onDone={dismissBooking} />
         )}
@@ -105,12 +136,17 @@ export default function BookingModal() {
 function ModalBody({
   onConfirm,
   onCancel,
+  remaining,
+  error,
 }: {
-  onConfirm: () => void;
+  onConfirm: (payment?: "approved" | "declined") => void;
   onCancel: () => void;
+  remaining: number;
+  error?: string;
 }) {
+  const [payment, setPayment] = useState<"approved" | "declined">("approved");
   const screening = useBookingStore((s) => s.screening);
-  const selectedIds = useBookingStore((s) => s.selectedSeatIds);
+  const selectedIds = useBookingStore((s) => s.booking.ids ?? s.selectedSeatIds);
   const showtime = screening?.showtime;
   const summary = useMemo(
     () => selectionSummary(screening?.seats ?? [], selectedIds),
@@ -119,6 +155,7 @@ function ModalBody({
 
   return (
     <>
+      <p aria-live="polite" className="mb-2 text-xs text-slate-300">Demo only — no payment or valid ticket. Hold remaining: {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")}</p>
       <div className="mb-4">
         <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-slate-500">
           Step 2 of 2
@@ -160,6 +197,10 @@ function ModalBody({
         </span>
       </div>
 
+      <label className="mb-3 block text-xs text-paper-100">Sandbox Payment — development only, no real charge
+        <select className="mt-1 block w-full bg-ink-900 p-2" value={payment} onChange={e=>setPayment(e.target.value as "approved" | "declined")}><option value="approved">Simulate Approved Payment</option><option value="declined">Simulate Declined Payment</option></select>
+      </label>
+      {error && <p role="alert" className="mb-2 text-xs text-red-300">{error}</p>}
       <div className="flex gap-2">
         <button
           onClick={onCancel}
@@ -168,10 +209,11 @@ function ModalBody({
           Cancel
         </button>
         <button
-          onClick={onConfirm}
+          onClick={()=>onConfirm(payment)}
+          disabled={remaining === 0}
           className="flex-1 bg-crimson-600 px-3 py-2.5 text-[12px] font-semibold text-paper-50 transition-colors duration-100 hover:bg-crimson-500"
         >
-          Confirm and pay
+          Confirm demo booking
         </button>
       </div>
     </>
@@ -189,7 +231,7 @@ function TicketCard({
     <>
       <div className="mb-3">
         <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-ok">
-          Booking confirmed
+          Demo booking confirmed — not valid for entry
         </p>
         <p className="mt-1 text-[15px] font-semibold text-paper-50">
           {ticket.movie}
@@ -222,7 +264,7 @@ function TicketCard({
 
         <div className="mt-3 flex items-baseline justify-between border-t border-ink-700 pt-2.5">
           <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-slate-500">
-            Total paid
+            Demo total
           </span>
           <span className="font-mono text-base font-semibold tabular-nums text-paper-50">
             {ticket.currency}

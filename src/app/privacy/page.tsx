@@ -67,7 +67,7 @@ export default function PrivacyPage() {
             <p>
               If you install the browser extension, it keeps a cache of seat
               layouts you have already parsed, keyed by theatre and screen, in
-              the extension's own local storage. The cache holds geometry only:
+              the extension&apos;s own local storage. The cache holds geometry only:
               row labels, column positions, aisles and tier bands. It never
               leaves your browser, and you can delete entries from the extension
               popup.

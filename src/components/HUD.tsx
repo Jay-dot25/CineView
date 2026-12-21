@@ -23,7 +23,7 @@ const PREFERENCES: { id: RecommendMode; label: string; hint: string }[] = [
   {
     id: "bestOverall",
     label: "Best Overall",
-    hint: "Composite sightline, angle and acoustics score",
+    hint: "Heuristic sightline and viewing-angle score",
   },
   {
     id: "adjacentPair",
@@ -71,7 +71,7 @@ function ScoreBar({ seat }: { seat: Seat }) {
     <div className="mt-2">
       <div className="flex items-baseline justify-between">
         <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-slate-500">
-          Seat quality
+          Legacy quality estimate
         </span>
         <span
           className="font-mono text-[12px] font-semibold tabular-nums"
@@ -138,8 +138,8 @@ function MetricsRow({ seat }: { seat: Seat }) {
           DIST <span className={val}>{m.dist3D.toFixed(2)} m</span>
         </span>
       </div>
-      <div className={cell + " mt-0.5"} title="IS 4878 worst-of-four comfort class">
-        COMFORT
+      <div className={cell + " mt-0.5"} title="Legacy modeled comfort class, not certification">
+        LEGACY CLASS
         <span className={val} style={{ color: classColor(m.comfortClass) }}>
           {m.comfortClass}
         </span>
@@ -174,7 +174,7 @@ export default function HUD() {
 
   const [mobilePanel, setMobilePanel] = useState(false);
 
-  const seats = screening?.seats ?? [];
+  const seats = useMemo(() => screening?.seats ?? [], [screening?.seats]);
   const summary = useMemo(
     () => selectionSummary(seats, selectedIds),
     [seats, selectedIds]
@@ -229,7 +229,7 @@ export default function HUD() {
             className="pointer-events-auto mt-1 max-h-[42vh] overflow-y-auto rounded-md border border-ink-700 bg-ink-900/97 p-2 scrollbar-thin"
           >
             <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-slate-500">
-              Recommend by
+              Legacy suggest by
             </p>
             <div className="mt-1 grid grid-cols-2 gap-1">
               {PREFERENCES.map((p) => (
@@ -255,10 +255,10 @@ export default function HUD() {
               }}
               className="mt-1.5 w-full rounded-sm bg-crimson-600 px-2 py-2 text-[11px] font-semibold text-paper-50 transition-colors duration-100 hover:bg-crimson-500"
             >
-              Suggest seats
+              Suggest seats (legacy)
             </button>
             {recommendation && (
-              <p className="mt-1.5 text-[10px] leading-snug text-slate-400">
+              <p aria-live="polite" className="mt-1.5 text-[10px] leading-snug text-slate-400">
                 {recommendation.reason}
               </p>
             )}
@@ -312,7 +312,7 @@ export default function HUD() {
 
           <div className="p-2">
             <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-slate-500">
-              Recommend by
+              Legacy suggest by
             </p>
             <div className="mt-1 grid grid-cols-2 gap-1">
               {PREFERENCES.map((p) => (
@@ -335,10 +335,10 @@ export default function HUD() {
               onClick={recommend}
               className="mt-1.5 w-full rounded-sm bg-crimson-600 px-2 py-2 text-[11px] font-semibold text-paper-50 transition-colors duration-100 hover:bg-crimson-500"
             >
-              Suggest seats
+              Suggest seats (legacy)
             </button>
             {recommendation && (
-              <p className="mt-1.5 text-[10px] leading-snug text-slate-400">
+              <p aria-live="polite" className="mt-1.5 text-[10px] leading-snug text-slate-400">
                 {recommendation.reason}
               </p>
             )}
@@ -450,13 +450,13 @@ export default function HUD() {
             <div className="min-w-0 flex-1">
               {summary.count === 0 ? (
                 <p className="truncate text-[11px] text-slate-400">
-                  Tap a seat in 3D or on the 2D map, or use Suggest seats.
+                  Tap a seat in 3D or on the 2D map, or use Suggest seats (legacy).
                 </p>
               ) : (
                 <div className="min-w-0">
                   <p className="truncate text-[11px] font-medium text-paper-50">
                     {summary.count} seat{summary.count > 1 ? "s" : ""} · avg
-                    quality {summary.avg}
+                    legacy quality {summary.avg}
                   </p>
                   <p className="truncate font-mono text-[9px] uppercase tracking-[0.1em] text-slate-500">
                     Row {summary.seats.map((s) => s.row).join(", ")}

@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { ThreeEvent } from "@react-three/fiber";
 import { SEAT_GEOMETRY } from "@/config/theatreConfig";
 import { limb, loftGeometry, merge, slab } from "@/utils/proceduralGeometry";
+import { acousticView } from "@/engine/intelligence/viewModels";
 import { useBookingStore } from "@/store/useBookingStore";
 import type { Seat, SeatCategory } from "@/types";
 
@@ -420,9 +421,10 @@ function chairMaterial(kind: ChairPart["material"]) {
 interface ChairSetProps {
   seats: Seat[];
   category: SeatCategory;
+  acousticColors?: Record<string,string>;
 }
 
-function ChairSet({ seats, category }: ChairSetProps) {
+function ChairSet({ seats, category, acousticColors }: ChairSetProps) {
   const spec = useMemo(() => CHAIR_SPECS[category], [category]);
 
   const parts = useMemo(() => chairParts(spec), [spec]);
@@ -433,6 +435,7 @@ function ChairSet({ seats, category }: ChairSetProps) {
     [parts]
   );
   const refs = useRef<Record<string, THREE.InstancedMesh | null>>({});
+  const baseColors=useMemo(()=>materials.map(m=>m.color.clone()),[materials]);
 
   // `InstancedMesh` disposes its instances but never its geometry/material,
   // so on a screen switch (which rebuilds these) we have to release them or
@@ -459,7 +462,7 @@ function ChairSet({ seats, category }: ChairSetProps) {
       const jitter = ((hashString(s.id) % 1000) / 1000 - 0.5) * 0.012;
       const lift = i === hoveredIdx ? 1.006 : 1;
       dummy.position.set(s.x, s.y, s.z + jitter);
-      dummy.rotation.set(0, 0, 0);
+      dummy.rotation.set(0, s.yaw ?? 0, 0);
       dummy.scale.set(lift, lift, lift);
       dummy.updateMatrix();
       parts.forEach((p) => {
@@ -470,6 +473,18 @@ function ChairSet({ seats, category }: ChairSetProps) {
       if (m) m.instanceMatrix.needsUpdate = true;
     });
   }, [seats, parts, hoveredId]);
+
+  useLayoutEffect(()=>{
+    const color=new THREE.Color();
+    parts.forEach((part,index)=>{
+      if(!['cushion','backrest','bolsters'].includes(part.name))return;
+      const mesh=refs.current[part.name];if(!mesh)return;
+      materials[index].color.copy(acousticColors?color.set('#ffffff'):baseColors[index]);
+      seats.forEach((seat,i)=>{color.set(acousticColors?.[seat.id]??'#ffffff');mesh.setColorAt(i,color);});
+      if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
+      materials[index].needsUpdate=true;
+    });
+  },[parts,materials,baseColors,seats,acousticColors]);
 
   const onClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
@@ -1009,6 +1024,13 @@ function BestSeatGuide() {
 
 export default function Seats3D() {
   const seats = useBookingStore((s) => s.screening?.seats ?? EMPTY_SEATS);
+  const showtimeId = useBookingStore((s) => s.showtimeId);
+  const toggleSeat = useBookingStore((s) => s.toggleSeat);
+  const activeOverlay=useBookingStore(s=>s.activeOverlay);
+  const hallSpec=useBookingStore(s=>s.screening?.spec);
+  const viewer=useBookingStore(s=>s.viewerProfile);
+  const scenarioMode=useBookingStore(s=>s.occupancyScenario.mode);
+  const colors=useMemo(()=>activeOverlay==='acoustics'?acousticView(hallSpec,viewer)?.colors:undefined,[activeOverlay,hallSpec,viewer]);
   
   const byCategory = useMemo(() => {
     const groups: Record<SeatCategory, Seat[]> = {
@@ -1017,7 +1039,7 @@ export default function Seats3D() {
       Premium: [],
       Recliner: [],
     };
-    for (const s of seats) groups[s.category].push(s);
+    for (const s of seats) if (s.accessibility !== "wheelchair") groups[s.category].push(s);
     return groups;
   }, [seats]);
 
@@ -1025,7 +1047,7 @@ export default function Seats3D() {
   // The focused seat is where the Seat View camera sits: never put an
   // avatar there, or the lens clips inside a head.
   const booked = useMemo(
-    () => seats.filter((s) => s.status === "booked" && s.id !== focusedId),
+    () => seats.filter((s) => s.status === "booked" && s.id !== focusedId && s.accessibility !== "wheelchair"),
     [seats, focusedId]
   );
 
@@ -1034,13 +1056,18 @@ export default function Seats3D() {
       {(["Normal", "Executive", "Premium", "Recliner"] as SeatCategory[]).map(
         (cat) => (
           <ChairSet
-            key={cat}
+            key={`${showtimeId}:${cat}:${byCategory[cat].length}`}
             seats={byCategory[cat]}
             category={cat}
+            acousticColors={colors}
           />
         )
       )}
-      <Audience seats={booked} />
+      {seats.filter(s=>s.accessibility==='wheelchair' || s.accessibility==='companion').map(s=><group key={`access-${s.id}`} position={[s.x,s.y+0.03,s.z]} onClick={e=>{e.stopPropagation();toggleSeat(s.id);}}>
+        <mesh rotation={[-Math.PI/2,0,0]}><ringGeometry args={[s.accessibility==='wheelchair'?0.35:0.22,s.accessibility==='wheelchair'?0.42:0.27,24]}/><meshBasicMaterial color={s.accessibility==='wheelchair'?'#5db9f4':'#ead17a'} side={THREE.DoubleSide}/></mesh>
+        {s.accessibility==='wheelchair' && <mesh position={[0,0.22,0]} rotation={[0,0,Math.PI/2]}><torusGeometry args={[0.19,0.025,8,24]}/><meshBasicMaterial color="#b9e6ff"/></mesh>}
+      </group>)}
+      {scenarioMode==='live' && <Audience key={`${showtimeId}:${booked.length}`} seats={booked} />}
       <BestSeatGuide />
       <SelectionOverlays />
     </group>

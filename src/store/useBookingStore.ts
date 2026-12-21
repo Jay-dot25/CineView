@@ -19,7 +19,13 @@ import {
   scaleScreenPreset,
   scoreAllSeats,
 } from "@/utils/seatScoring";
-import { postSeats } from "@/lib/seatApi";
+import { postSeats, SeatApiError, type SeatSnapshot } from "@/lib/seatApi";
+import { useAuthStore } from "@/store/useAuthStore";
+import { VIEWER_PROFILES, type ViewerProfile } from "@/engine/viewing/optics";
+import { recommend as rankViewing, PROFILE_WEIGHTS, type RankedSeat, type RecommendationProfile, type Weights } from "@/engine/viewing/recommender";
+import { viewingContext } from "@/engine/viewing/context";
+import { simulateAudience, AUDIENCE_HEIGHT_PRESETS, type AudienceMode } from "@/engine/occupancy/simulator";
+import { optimizeAdjacentGroup, type GroupCandidate } from "@/engine/grouping/optimizer";
 import {
   DEFAULT_TRAILER_URL,
   extractYouTubeId,
@@ -30,6 +36,7 @@ export const MAX_SEATS = 8;
 
 /** Everything the auditorium view needs for one showtime. */
 export interface Screening {
+  spec?: import("@/engine/auditorium/schema").AuditoriumSpec;
   showtime: Showtime;
   grid: AuditoriumGrid;
   layout: GridLayout;
@@ -153,8 +160,11 @@ export function screeningFromGrid(
 }
 
 
-type BookingPhase = "idle" | "locking" | "modal" | "confirmed";
+type BookingPhase = "idle" | "auth" | "locking" | "modal" | "processing" | "error" | "confirmed";
 
+export interface OccupancyScenario {mode:'live'|AudienceMode;heightPreset:keyof typeof AUDIENCE_HEIGHT_PRESETS;seed:number;partialRatio:number}
+export interface GroupQuery {groupSize:number;requireAdjacent:true;allowMultiRow:boolean;preferAisleSeat:boolean;preferCenter:boolean;maxTotalPrice:number|null;requireWheelchairWithCompanion:boolean}
+type GroupResult=ReturnType<typeof optimizeAdjacentGroup>;
 interface BookingState {
   /* --- screening ------------------------------------------------------- */
   showtimeId: string | null;
@@ -192,7 +202,26 @@ interface BookingState {
   recommendMode: RecommendMode;
   recommendation: { ids: string[]; reason: string } | null;
   compareOpen: boolean;
-  booking: { phase: BookingPhase; ticket: TicketData | null };
+  viewerProfile: ViewerProfile;
+  recommendationProfileId: RecommendationProfile;
+  customWeights: Partial<Weights>;
+  comparedSeatIds: string[];
+  viewingEnabled: boolean;
+  viewingStatus: "idle" | "loading" | "ready" | "error";
+  viewingRanked: RankedSeat[];
+  viewingEstimated: boolean;
+  occupancyScenario: OccupancyScenario;
+  audienceSimulation: ReturnType<typeof simulateAudience>|null;
+  groupQuery: GroupQuery;
+  groupResult: GroupResult|null;
+  groupPreviewIds: string[];
+  groupError:string|null;
+  activeOverlay:'none'|'accessibility'|'acoustics';
+  accessibilityStandard:'ADA 2010';
+  ownLockedSeatIds: string[];
+  lockExpiresAt: number | null;
+  syncStatus: "connecting" | "connected" | "reconnecting";
+  booking: { phase: BookingPhase; ticket: TicketData | null; ids?: string[]; showtimeId?: string; expiresAtClient?: number; error?: string; uncertain?: boolean; key?: string; payment?: "approved" | "declined" };
 
   /* --- actions --------------------------------------------------------- */
   loadScreening: (showtimeId: string) => void;
@@ -202,6 +231,9 @@ interface BookingState {
     options?: { preserveSelection?: boolean }
   ) => void;
   setSeatsStatus: (statuses: Record<string, SeatStatus>) => void;
+  applySnapshot: (snapshot: SeatSnapshot) => void;
+  resumeCheckout: () => void;
+  setSyncStatus: (status: "connecting" | "connected" | "reconnecting") => void;
   toggleSeat: (id: string) => void;
   /** Remove one seat from the selection (chip x, host-page mirror). */
   deselectSeat: (id: string) => void;
@@ -224,10 +256,24 @@ interface BookingState {
   /** Preview a pasted YouTube URL/id on the 3D screen ("" clears it). */
   setTrailerOverride: (value: string) => void;
   toggleCompare: () => void;
+  setViewingEnabled: (enabled:boolean)=>void;
+  setViewerProfile: (profile:ViewerProfile)=>void;
+  setRecommendationProfileId: (id:RecommendationProfile)=>void;
+  setCustomWeight: (key:keyof Weights,value:number)=>void;
+  resetCustomWeights: ()=>void;
+  toggleComparedSeat: (id:string)=>void;
+  previewComparedSeat: (id:string)=>void;
+  recommendBest: ()=>void;
+  setOccupancyScenario: (patch:Partial<OccupancyScenario>)=>void;
+  setGroupQuery:(patch:Partial<GroupQuery>)=>void;
+  runGroupFinder:()=>void;
+  previewGroup:(group:GroupCandidate)=>void;
+  applyGroup:()=>void;
+  setActiveOverlay:(mode:'none'|'accessibility'|'acoustics')=>void;
 
   openBooking: () => Promise<void>;
   cancelBooking: () => Promise<void>;
-  confirmBooking: () => Promise<void>;
+  confirmBooking: (payment?: "approved" | "declined") => Promise<void>;
   dismissBooking: () => void;
 
   getSeat: (id: string | null) => Seat | null;
@@ -253,6 +299,25 @@ export const useBookingStore = create<BookingState>((set, get) => ({
   recommendMode: "bestOverall",
   recommendation: null,
   compareOpen: false,
+  viewerProfile: VIEWER_PROFILES.averageAdult,
+  recommendationProfileId: "best-overall",
+  customWeights: {},
+  comparedSeatIds: [],
+  viewingEnabled: false,
+  viewingStatus: "idle",
+  viewingRanked: [],
+  viewingEstimated: false,
+  occupancyScenario:{mode:'live',heightPreset:'mixed-adult',seed:1,partialRatio:0.55},
+  audienceSimulation:null,
+  groupQuery:{groupSize:2,requireAdjacent:true,allowMultiRow:false,preferAisleSeat:false,preferCenter:true,maxTotalPrice:null,requireWheelchairWithCompanion:false},
+  groupResult:null,
+  groupPreviewIds:[],
+  groupError:null,
+  activeOverlay:'none',
+  accessibilityStandard:'ADA 2010',
+  ownLockedSeatIds: [],
+  lockExpiresAt: null,
+  syncStatus: "connecting",
   booking: { phase: "idle", ticket: null },
 
   /**
@@ -271,6 +336,8 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       // Always start with nothing selected. A stale selection from a previous
       // showtime is meaningless here, and an empty selection must stay empty.
       selectedSeatIds: [],
+      comparedSeatIds: [],
+      groupResult:null, groupPreviewIds:[], groupError:null, activeOverlay:'none', audienceSimulation:null,
       deselectedSeatIds: [],
       toggleHistory: [],
       focusedSeatId: null,
@@ -278,6 +345,7 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       cameraMode: "aerial",
       screenScale: 1,
       recommendation: null,
+      ownLockedSeatIds: [], lockExpiresAt: null,
       booking: { phase: "idle", ticket: null },
     });
     // A new showtime is a new movie: resolve its matching trailer.
@@ -348,6 +416,8 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       showtimeId: screening.showtime.id,
       screening,
       selectedSeatIds: stillValid,
+      comparedSeatIds: keep ? current.comparedSeatIds.filter(id=>screening.seats.some(seat=>seat.id===id)) : [],
+      groupResult:keep?current.groupResult:null,groupPreviewIds:keep?current.groupPreviewIds:[],groupError:null,activeOverlay:keep?current.activeOverlay:'none',audienceSimulation:keep?current.audienceSimulation:null,
       deselectedSeatIds: [],
       toggleHistory: keep ? current.toggleHistory : [],
       // The first pick on the page is the one the user is looking at, so it is
@@ -370,6 +440,8 @@ export const useBookingStore = create<BookingState>((set, get) => ({
           : "firstPerson",
       screenScale: keep ? current.screenScale : 1,
       recommendation: null,
+      ownLockedSeatIds: keep ? current.ownLockedSeatIds : [],
+      lockExpiresAt: keep ? current.lockExpiresAt : null,
       booking: { phase: "idle", ticket: null },
     });
     // Standalone and /embed layouts both land here: fetch the movie's
@@ -403,47 +475,55 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       });
       if (!seatsChanged) return {};
 
-      // Drop any selected seat that has been taken by someone else.
+      // While our request is in flight, polling may observe the lock before
+      // the response. The frozen intent belongs to this tab until resolved.
+      const protectedIds = [...s.ownLockedSeatIds, ...(["locking", "modal", "processing"].includes(s.booking.phase)
+        ? s.booking.ids ?? [] : [])];
       const selectedSeatIds = s.selectedSeatIds.filter((id) => {
         const st = statuses[id];
-        return st === undefined || st === "available";
+        return st === undefined || st === "available" ||
+          (st === "locked" && protectedIds.includes(id));
       });
       const focusedSeatId = selectedSeatIds.includes(s.focusedSeatId ?? "")
-        ? s.focusedSeatId
-        : selectedSeatIds[selectedSeatIds.length - 1] ?? null;
-
-      // Only re-elect the "best available" seat when the previous winner was
-      // taken, so a poll cannot churn the flag across the whole house.
-      const previousBest = screening.seats.find((x) => x.best);
-      const previousBestStillFree =
-        previousBest != null &&
-        seats.some((x) => x.id === previousBest.id && x.status === "available");
-      const best = previousBestStillFree ? previousBest : findBestAvailable(seats);
-      const bestId = best?.id ?? null;
-
-      // Patch only the seats whose flag actually needs to change, so every
-      // other seat keeps its object identity.
-      const flagged =
-        bestId === (previousBest?.id ?? null)
-          ? seats
-          : seats.map((x) => {
-              const shouldBeBest = x.id === bestId;
-              if (!!x.best === shouldBeBest) return x;
-              return { ...x, best: shouldBeBest };
-            });
-
+        ? s.focusedSeatId : selectedSeatIds[selectedSeatIds.length - 1] ?? null;
+      // Occupancy affects obstruction, and a released seat may be the best.
+      const scored = scoreAllSeats(seats, screening.preset);
+      const bestId = findBestAvailable(scored)?.id ?? null;
+      const flagged = scored.map((x) => ({ ...x, best: x.id === bestId }));
       return {
-        screening: {
-          ...screening,
-          seats: flagged,
-          layout: withSeats(screening.layout, flagged),
-          bestSeatId: best?.id ?? null,
-        },
-        selectedSeatIds,
-        focusedSeatId,
+        screening: { ...screening, seats: flagged,
+          layout: withSeats(screening.layout, flagged), bestSeatId: bestId },
+        selectedSeatIds, focusedSeatId, groupResult:null, groupPreviewIds:[], groupError:null,
         cameraMode: selectedSeatIds.length > 0 ? s.cameraMode : "aerial",
       };
     }),
+
+  applySnapshot: (snapshot) => {
+    const current = get();
+    if (current.showtimeId !== snapshot.showtimeId) return;
+    const ids = snapshot.ownLocks.map(x => x.seatId);
+    const expiresAt = ids.length ? Date.now() + Math.max(0, Math.min(...snapshot.ownLocks.map(x => x.expiresAt)) - snapshot.serverTime) : null;
+    set({ ownLockedSeatIds: ids, lockExpiresAt: expiresAt });
+    get().setSeatsStatus(snapshot.seats);
+    // Ownership can change even when the seat status did not. Reconcile the
+    // selection against the new ownership instead of relying on status diffs.
+    const next = get();
+    const pendingIds = ["locking", "modal", "processing"].includes(next.booking.phase) ? next.booking.ids ?? [] : [];
+    const valid = next.selectedSeatIds.filter(id => {
+      const seat = next.screening?.seats.find(x => x.id === id);
+      return seat?.status === "available" || (seat?.status === "locked" && (ids.includes(id) || pendingIds.includes(id)));
+    });
+    if (valid.length !== next.selectedSeatIds.length) set({selectedSeatIds: valid, focusedSeatId: valid.includes(next.focusedSeatId ?? "") ? next.focusedSeatId : valid[valid.length - 1] ?? null, cameraMode: valid.length ? next.cameraMode : "aerial"});
+    // Rehydrate existing holds when opening a screening, without taking the user
+    // into a modal automatically. A banner offers an explicit resume action.
+    if (ids.length && get().booking.phase === "idle") set({ selectedSeatIds: ids, focusedSeatId: ids[0] });
+  },
+  resumeCheckout: () => {
+    const s = get();
+    if (!s.showtimeId || !s.ownLockedSeatIds.length || !s.lockExpiresAt || s.lockExpiresAt <= Date.now()) return;
+    set({ selectedSeatIds: [...s.ownLockedSeatIds], booking: { phase: "modal", ticket: null, ids: [...s.ownLockedSeatIds], showtimeId: s.showtimeId, expiresAtClient: s.lockExpiresAt, key: crypto.randomUUID() } });
+  },
+  setSyncStatus: (syncStatus) => set({syncStatus}),
 
   toggleSeat: (id) =>
     set((s) => {
@@ -600,7 +680,7 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       if (!s.screening) return { screenScale: next };
       // Rescore against the resized screen so the quality numbers the HUD
       // shows follow the slider while it moves.
-      const preset = scaleScreenPreset(s.screening.preset, next);
+      const preset = scaleScreenPreset(presetFromLayout(s.screening.layout), next);
       const scored = scoreAllSeats(s.screening.seats, preset);
       const best = findBestAvailable(scored);
       const bestId = best?.id ?? null;
@@ -627,7 +707,7 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       screening.preset,
       recommendMode
     );
-    if (!rec) return;
+    if (!rec || rec.ids.some((id) => !screening.seats.some((seat) => seat.id === id && seat.status === "available"))) return;
     set({
       selectedSeatIds: rec.ids,
       focusedSeatId: rec.primaryId,
@@ -716,90 +796,108 @@ export const useBookingStore = create<BookingState>((set, get) => ({
     get().syncTrailer();
   },
   toggleCompare: () => set((s) => ({ compareOpen: !s.compareOpen })),
+  setViewingEnabled: enabled => set({viewingEnabled:enabled}),
+  setViewerProfile: profile => { if(Number.isFinite(profile.seatedEyeHeightM) && profile.seatedEyeHeightM>=0.5 && profile.seatedEyeHeightM<=1.5) set({viewerProfile:{...profile}}); },
+  setRecommendationProfileId: id => {if(Object.prototype.hasOwnProperty.call(PROFILE_WEIGHTS,id)) set({recommendationProfileId:id,customWeights:{}});},
+  setCustomWeight: (key,value) => set(s=>{
+    if(!Object.prototype.hasOwnProperty.call(PROFILE_WEIGHTS[s.recommendationProfileId],key) || !Number.isFinite(value) || value<0 || value>20) return {};
+    const weights={...s.customWeights,[key]:value};
+    if(!Object.values({...PROFILE_WEIGHTS[s.recommendationProfileId],...weights}).some(v=>v>0)) return {};
+    return {customWeights:weights};
+  }),
+  resetCustomWeights: ()=>set({customWeights:{}}),
+  toggleComparedSeat: id=>set(s=>{
+    if(!s.screening?.seats.some(seat=>seat.id===id)) return {};
+    if(s.comparedSeatIds.includes(id)) return {comparedSeatIds:s.comparedSeatIds.filter(x=>x!==id)};
+    if(s.comparedSeatIds.length>=4) return {};
+    return {comparedSeatIds:[...s.comparedSeatIds,id]};
+  }),
+  previewComparedSeat: id=>set(s=>s.screening?.seats.some(seat=>seat.id===id)?{focusedSeatId:id,cameraMode:'firstPerson'}:{}),
+  setOccupancyScenario: patch=>set(s=>{
+    const next={...s.occupancyScenario,...patch};
+    if(!['live','empty','partial','full','randomized','worst-case'].includes(next.mode)||!Object.prototype.hasOwnProperty.call(AUDIENCE_HEIGHT_PRESETS,next.heightPreset)||!Number.isSafeInteger(next.seed)||!Number.isFinite(next.partialRatio)||next.partialRatio<0||next.partialRatio>1)return {};
+    return {occupancyScenario:next,groupResult:null,groupPreviewIds:[],audienceSimulation:null};
+  }),
+  setGroupQuery:patch=>set(s=>{
+    const q={...s.groupQuery,...patch};if(q.requireAdjacent!==true||!Number.isInteger(q.groupSize)||q.groupSize<1||q.groupSize>8||(q.maxTotalPrice!==null&&(!Number.isFinite(q.maxTotalPrice)||q.maxTotalPrice<0)))return {};
+    return {groupQuery:q,groupResult:null,groupPreviewIds:[],groupError:null};
+  }),
+  runGroupFinder:()=>{
+    const state=get();if(!state.screening)return;
+    try{const {context}=viewingContext(state.screening,state.viewerProfile,state.screenScale);
+      if(state.audienceSimulation){context.opticalOccupancy=state.audienceSimulation.occupancy;context.occupantHeadTopM=state.audienceSimulation.headTopM;}
+      const result=optimizeAdjacentGroup(context,{...state.groupQuery,maxTotalPrice:state.groupQuery.maxTotalPrice??undefined,profile:state.recommendationProfileId});
+      set({groupResult:result,groupPreviewIds:result.best?.seats.map(x=>x.id)??[],groupError:null});
+    }catch(error){set({groupError:error instanceof Error?error.message:'Group search failed',groupResult:null,groupPreviewIds:[]});}
+  },
+  previewGroup:group=>set(s=>{
+    const options=[s.groupResult?.best,...(s.groupResult?.nearMatches??[])];
+    if(!options.includes(group)||group.seats.some(x=>!s.screening?.seats.some(seat=>seat.id===x.id&&seat.status==='available')))return {};
+    return {groupPreviewIds:group.seats.map(x=>x.id)};
+  }),
+  applyGroup:()=>set(s=>{
+    const ids=s.groupPreviewIds;
+    if(!['idle','confirmed'].includes(s.booking.phase)||s.ownLockedSeatIds.length||!ids.length||ids.length>MAX_SEATS||!s.screening||ids.some(id=>!s.screening!.seats.some(seat=>seat.id===id&&seat.status==='available')))return {groupError:'Group is no longer available or exceeds the booking cap.'};
+    return {selectedSeatIds:[...ids],focusedSeatId:ids[0],cameraMode:'firstPerson',deselectedSeatIds:s.selectedSeatIds.filter(id=>!ids.includes(id)),toggleHistory:[...s.toggleHistory,...ids].slice(-40),groupError:null};
+  }),
+  setActiveOverlay:mode=>set({activeOverlay:mode}),
+  recommendBest: ()=>set(s=>{
+    const top=s.viewingStatus==='ready'?s.viewingRanked[0]:undefined;
+    if(!top || !s.screening?.seats.some(seat=>seat.id===top.seatId && seat.status==='available')) return {};
+    return {selectedSeatIds:[top.seatId],focusedSeatId:top.seatId,cameraMode:'firstPerson',recommendation:{ids:[top.seatId],reason:top.explanation.summary}};
+  }),
 
   openBooking: async () => {
-    const { selectedSeatIds, showtimeId } = get();
-    if (selectedSeatIds.length === 0 || !showtimeId) return;
-    set({ booking: { phase: "locking", ticket: null } });
-    const statuses = await postSeats("lock", showtimeId, selectedSeatIds);
-    set((s) =>
-      s.screening
-        ? {
-            screening: {
-              ...s.screening,
-              seats: s.screening.seats.map((seat) =>
-                statuses[seat.id] ? { ...seat, status: statuses[seat.id] } : seat
-              ),
-            },
-            booking: { phase: "modal", ticket: null },
-          }
-        : { booking: { phase: "modal", ticket: null } }
-    );
+    const state = get();
+    if (!state.showtimeId || !state.selectedSeatIds.length || !["idle", "error"].includes(state.booking.phase)) return;
+    if (!useAuthStore.getState().checked) await useAuthStore.getState().refresh();
+    if (!useAuthStore.getState().user) { set({booking:{phase:"auth",ticket:null}}); return; }
+    const { showtimeId, selectedSeatIds } = get();
+    if (!showtimeId || !selectedSeatIds.length) return;
+    if (get().ownLockedSeatIds.length) { get().resumeCheckout(); return; }
+    const ids = [...selectedSeatIds];
+    const pending = { phase:"locking" as const, ticket:null, ids, showtimeId, key:crypto.randomUUID() };
+    set({booking:pending});
+    try {
+      const started = Date.now();
+      const snapshot = await postSeats('lock', showtimeId, ids);
+      if (get().booking !== pending || get().showtimeId !== showtimeId) return;
+      get().applySnapshot(snapshot);
+      const expiresAtClient = started + Math.max(0, Math.min(...snapshot.ownLocks.filter(x=>ids.includes(x.seatId)).map(x=>x.expiresAt)) - snapshot.serverTime);
+      if (!Number.isFinite(expiresAtClient)) throw new Error('Missing hold expiry');
+      set({booking:{...pending,phase:'modal',expiresAtClient}});
+    } catch(error) {
+      if (get().booking !== pending) return;
+      set({booking:{...pending,phase:'error',error:error instanceof Error ? error.message : 'Unable to hold seats', uncertain:!(error instanceof SeatApiError) || error.uncertain}});
+    }
   },
-
   cancelBooking: async () => {
-    const { selectedSeatIds, showtimeId } = get();
-    if (selectedSeatIds.length > 0 && showtimeId) {
-      const statuses = await postSeats("unlock", showtimeId, selectedSeatIds);
-      set((s) =>
-        s.screening
-          ? {
-              screening: {
-                ...s.screening,
-                seats: s.screening.seats.map((seat) =>
-                  statuses[seat.id] ? { ...seat, status: statuses[seat.id] } : seat
-                ),
-              },
-            }
-          : {}
-      );
-    }
-    set({ booking: { phase: "idle", ticket: null } });
+    const current = get().booking;
+    if (current.phase !== 'modal' || !current.ids || !current.showtimeId) return;
+    const pending = {...current,phase:'processing' as const}; set({booking:pending});
+    try {
+      const snapshot = await postSeats('unlock',current.showtimeId,current.ids);
+      if (get().booking !== pending || get().showtimeId !== current.showtimeId) return;
+      get().applySnapshot(snapshot); set({booking:{phase:'idle',ticket:null}});
+    } catch(error) { if(get().booking===pending) set({booking:{...pending,phase:'error',error:error instanceof Error ? error.message : 'Unable to release hold',uncertain:true}}); }
   },
-
-  confirmBooking: async () => {
-    const { selectedSeatIds, screening, showtimeId } = get();
-    if (selectedSeatIds.length === 0 || !screening || !showtimeId) {
-      set({ booking: { phase: "idle", ticket: null } });
-      return;
+  confirmBooking: async (payment = 'approved') => {
+    const {screening,booking} = get();
+    if (!['modal','error'].includes(booking.phase) || !booking.ids?.length || !screening || !booking.showtimeId || !booking.key || !booking.expiresAtClient || Date.now()>=booking.expiresAtClient) return;
+    const ids = booking.ids; const pending = {...booking,payment,phase:'processing' as const}; set({booking:pending});
+    try {
+      const snapshot = await postSeats('book', booking.showtimeId, ids, booking.key, payment);
+      if (get().booking !== pending || get().showtimeId !== booking.showtimeId) return;
+      get().applySnapshot(snapshot);
+      const sel = screening.seats.filter(s=>ids.includes(s.id)); const movie=getMovie(screening.showtime.movieId); const theatre=getTheatre(screening.showtime.theatreId);
+      const ticket: TicketData={id:snapshot.bookingId!,movie:movie?.title ?? 'CineView',theatre:theatre?.name ?? 'CineView',screen:screening.showtime.screenName,format:screening.showtime.format,showtime:screening.showtime.time,date:screening.showtime.dateKey,seats:[...ids].sort(),tiers:Array.from(new Set(sel.map(s=>s.tierLabel))),subtotal:sel.reduce((sum,s)=>sum+s.price,0),currency:CURRENCY,issuedAt:Date.now()};
+      set({selectedSeatIds:[],focusedSeatId:null,cameraMode:'aerial',recommendation:null,booking:{phase:'confirmed',ticket}});
+      void useAuthStore.getState().loadReservations();
+    } catch(error) {
+      if(get().booking!==pending) return;
+      const declined=error instanceof SeatApiError && error.status===402;
+      set({booking:{...pending,phase:declined ? 'modal' : 'error',error:error instanceof Error ? error.message : 'Unable to confirm',uncertain:!(error instanceof SeatApiError) || error.uncertain}});
     }
-    const statuses = await postSeats("book", showtimeId, selectedSeatIds);
-    const sel = screening.seats.filter((s) => selectedSeatIds.includes(s.id));
-    const subtotal = sel.reduce((sum, s) => sum + s.price, 0);
-    const movie = getMovie(screening.showtime.movieId);
-    const theatre = getTheatre(screening.showtime.theatreId);
-
-    const ticket: TicketData = {
-      id: `CV-${Date.now().toString(36).toUpperCase()}`,
-      movie: movie?.title ?? "CineView",
-      theatre: theatre?.name ?? "CineView",
-      screen: screening.showtime.screenName,
-      format: screening.showtime.format,
-      showtime: screening.showtime.time,
-      date: screening.showtime.dateKey,
-      seats: [...selectedSeatIds].sort(),
-      tiers: Array.from(new Set(sel.map((s) => s.tierLabel))),
-      subtotal,
-      currency: CURRENCY,
-      issuedAt: Date.now(),
-    };
-
-    set((s) =>
-      s.screening
-        ? {
-            screening: {
-              ...s.screening,
-              seats: s.screening.seats.map((seat) =>
-                statuses[seat.id] ? { ...seat, status: statuses[seat.id] } : seat
-              ),
-            },
-            selectedSeatIds: [],
-            focusedSeatId: null,
-            recommendation: null,
-            booking: { phase: "confirmed", ticket },
-          }
-        : { booking: { phase: "confirmed", ticket } }
-    );
   },
 
   getSeat: (id) =>
@@ -807,6 +905,46 @@ export const useBookingStore = create<BookingState>((set, get) => ({
 
   dismissBooking: () => set({ booking: { phase: "idle", ticket: null } }),
 }));
+
+/** Debounce expensive model calculations; ignore superseded results. */
+let viewingTimer:ReturnType<typeof setTimeout>|undefined, viewingRevision=0;
+function viewingKey(state:BookingState):string {
+ const s=state.screening;
+ if(!s || (!state.viewingEnabled && state.occupancyScenario.mode==='live')) return '';
+ return JSON.stringify([s.showtime.id,s.spec??'estimated',s.preset.screen,state.screenScale,state.viewerProfile,state.recommendationProfileId,state.customWeights,state.occupancyScenario,s.seats.map(seat=>[seat.id,seat.status,seat.x,seat.y,seat.z,seat.yaw,seat.price])]);
+}
+useBookingStore.subscribe((state,previous)=>{
+ const key=viewingKey(state);if(key===viewingKey(previous)) return;
+ const revision=++viewingRevision;if(viewingTimer) clearTimeout(viewingTimer);
+ if(!key || !state.screening){useBookingStore.setState(current=>{
+  if(!current.screening)return {viewingStatus:'idle',viewingRanked:[],audienceSimulation:null};
+  const scored=scoreAllSeats(current.screening.seats,current.screening.preset),bestId=findBestAvailable(scored)?.id??null;
+  const seats=scored.map(seat=>({...seat,best:seat.id===bestId}));
+  return {viewingStatus:'idle',viewingRanked:[],audienceSimulation:null,screening:{...current.screening,seats,layout:withSeats(current.screening.layout,seats),bestSeatId:bestId}};
+ });return;}
+ useBookingStore.setState(current=>{
+  if(!current.screening) return {viewingStatus:'loading',viewingRanked:[]};
+  const seats=current.screening.seats.map(seat=>seat.best?{...seat,best:false}:seat);
+  return {viewingStatus:'loading',viewingRanked:[],audienceSimulation:null,screening:{...current.screening,bestSeatId:null,seats,layout:withSeats(current.screening.layout,seats)}};
+ });
+ const captured=state;
+ viewingTimer=setTimeout(()=>{
+  try {
+   const {context,estimated}=viewingContext(captured.screening!,captured.viewerProfile,captured.screenScale);
+   const scenario=captured.occupancyScenario;
+   const simulation=scenario.mode==='live'?null:simulateAudience(context.spec,{mode:scenario.mode,seed:scenario.seed,occupancyRatio:scenario.partialRatio,heightDistribution:AUDIENCE_HEIGHT_PRESETS[scenario.heightPreset],viewer:captured.viewerProfile});
+   if(simulation){context.opticalOccupancy=simulation.occupancy;context.occupantHeadTopM=simulation.headTopM;}
+   const ranked=rankViewing(context,captured.recommendationProfileId,captured.customWeights);
+   if(revision!==viewingRevision || viewingKey(useBookingStore.getState())!==key) return;
+   useBookingStore.setState(current=>{
+    if(!current.screening) return {};
+    const bestId=ranked[0]?.seatId??null;
+    const seats=current.screening.seats.map(seat=>({...seat,best:seat.id===bestId}));
+    return {audienceSimulation:simulation,viewingRanked:ranked,viewingStatus:'ready',viewingEstimated:estimated,screening:{...current.screening,seats,layout:withSeats(current.screening.layout,seats),bestSeatId:bestId}};
+   });
+  } catch(error) {console.error('Viewing analysis failed',error);if(revision===viewingRevision)useBookingStore.setState({viewingStatus:'error',viewingRanked:[]});}
+ },120);
+});
 
 /* ------------------------------------------------------------------ */
 /* Derived selectors                                                   */

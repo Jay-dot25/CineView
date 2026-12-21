@@ -9,11 +9,11 @@ import {
   dragSeatLook,
   isLookDrag,
   resetSeatLook,
-  seatGazeEuler,
 } from "@/utils/seatLook";
-import { eyePosition } from "@/utils/seatScoring";
-import { scaledScreen } from "@/config/theatreGeometry";
+import { eyeHeightAboveFloor } from "@/engine/viewing/optics";
 import type { GridLayout } from "@/types";
+import type { AuditoriumSpec } from "@/engine/auditorium/schema";
+import { auditoriumFrame } from "@/engine/auditorium/renderGeometry";
 
 const DEG = 180 / Math.PI;
 const clamp = (v: number, lo: number, hi: number) =>
@@ -68,23 +68,28 @@ function frameFor(layout: GridLayout): Framing {
   return { look, aerialRadius, sideRadius, fitPoints };
 }
 
+function frameForSpec(spec:AuditoriumSpec):Framing {
+  const f=auditoriumFrame(spec), r=spec.room, near=r.frontZ, far=near+r.depth, half=r.width/2;
+  return {look:new THREE.Vector3(f.target.x,f.target.y,f.target.z),aerialRadius:f.aerialRadius,sideRadius:f.sideRadius,fitPoints:[new THREE.Vector3(-half,0,near),new THREE.Vector3(half,0,near),new THREE.Vector3(-half,r.ceilingHeight,far),new THREE.Vector3(half,r.ceilingHeight,far)]};
+}
+
 /** Smallest vertical FOV that keeps every fit point inside the frame. */
+const fitView = new THREE.Matrix4();
+const fitInverse = new THREE.Matrix4();
+const fitUp = new THREE.Vector3(0, 1, 0);
+const fitPoint = new THREE.Vector3();
+
 function fitFov(
   camera: THREE.Camera,
   pos: THREE.Vector3,
   target: THREE.Vector3,
   points: THREE.Vector3[]
 ): number {
-  const view = new THREE.Matrix4().lookAt(
-    pos,
-    target,
-    new THREE.Vector3(0, 1, 0)
-  );
-  const inv = view.clone().invert();
+  const inv = fitInverse.copy(fitView.lookAt(pos, target, fitUp)).invert();
   const aspect =
     camera instanceof THREE.PerspectiveCamera ? camera.aspect || 1.6 : 1.6;
   let tanHalf = 0;
-  const p = new THREE.Vector3();
+  const p = fitPoint;
   for (const pt of points) {
     p.copy(pt).sub(pos).applyMatrix4(inv);
     const depth = -p.z;
@@ -126,7 +131,8 @@ export default function CameraRig() {
     const current = useBookingStore.getState().screening?.layout ?? null;
     if (!current) return;
     const hall = current;
-    frame.current = frameFor(hall);
+    const spec = useBookingStore.getState().screening?.spec;
+    frame.current = spec ? frameForSpec(spec) : frameFor(hall);
     // Clean reset: snap straight into the new hall's establishing shot rather
     // than gliding through the walls of the previous one.
     aerial.current = { ...AERIAL };
@@ -315,6 +321,8 @@ export default function CameraRig() {
     };
   }, [gl]);
 
+  const forward = useRef(new THREE.Vector3());
+  const gazeEuler = useRef(new THREE.Euler());
   const targetPos = useRef(new THREE.Vector3(0, 10, 8));
   const targetLook = useRef(new THREE.Vector3(0, 3, 0));
 
@@ -334,17 +342,12 @@ export default function CameraRig() {
     let targetFov = 45;
 
     if (m === "firstPerson" && seat) {
-      const eye = eyePosition(seat);
+      const eye = targetPos.current.set(seat.x, seat.y + eyeHeightAboveFloor(state.viewerProfile), seat.z);
       targetPos.current.set(eye.x, eye.y, eye.z);
       // Aim at the screen as the user has it sized, not the native one.
-      const c = scaledScreen(screening.layout, state.screenScale).center;
-      const fwd = new THREE.Vector3(
-        c.x - eye.x,
-        c.y - eye.y,
-        c.z - eye.z
-      ).normalize();
-      const gaze = seatGazeEuler(fp.current);
-      fwd.applyEuler(new THREE.Euler(gaze.x, gaze.y, gaze.z, gaze.order));
+      const screen = screening.preset.screen;
+      const fwd = forward.current.set(-eye.x, screen.bottomElevation + screen.height / 2 - eye.y, screen.z - eye.z).normalize();
+      fwd.applyEuler(gazeEuler.current.set(fp.current.pitch, fp.current.yaw, 0, "YXZ"));
       targetLook.current.copy(targetPos.current).add(fwd);
       // A natural seated lens (~52°), not the wide establishing lens: the
       // screen should read at a human scale from the chair.

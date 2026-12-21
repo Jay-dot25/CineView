@@ -1,0 +1,32 @@
+# Final acceptance audit — Section 16 scope
+
+The status names describe the evidence available here, not certification or production readiness. **Verified** means the stated automated tests or HTTP smoke passed, not that a human or browser verified the full user journey. Browser specs are authored and TypeScript-checked but **not executed**: no Chromium binary was available. Docker/Compose was not executed: Docker is unavailable. See `DEVELOPMENT_PROGRESS.md` for exact final gate results.
+
+| Criterion | Code / module locations | Automated evidence | Honest status |
+|---|---|---|---|
+| 2D / 3D experience and fallback | `components/booking/SeatMatrix.tsx`, `SceneCanvas.tsx`, `Seats3D.tsx`, `hooks/useGraphicsMode.ts` | `test/engine/renderGeometry.test.ts`, `productionQuality.test.ts`, `test/logic/seat-look.test.js`; HTTP smoke | Implemented — Manual Browser Verification Pending |
+| Configurable digital twins | `engine/auditorium/{schema,generator,validator,modeledWalkways}.ts`, `engine/studio/editor.ts` | `auditorium.test.ts`, `studioAnalyzer.test.ts` | Verified |
+| Multiple auditoriums | `engine/auditorium/presets.ts`, `app/auditoriums/page.tsx` | `auditorium.test.ts`, `switching.test.ts`; route smoke | Implemented — Manual Browser Verification Pending |
+| First-person previews and eye height | `components/CameraRig.tsx`, `engine/viewing/optics.ts` | `viewingIntegration.test.ts`, `test/logic/camera-refresh.test.js` | Implemented — Manual Browser Verification Pending |
+| Optics and sightlines | `engine/viewing/optics.ts`, `engine/occupancy/simulator.ts` | `viewingOptics.test.ts`, `occupancy.test.ts`, `productionQuality.test.ts` | Verified (sampled approximation) |
+| Explainable recommendations | `engine/viewing/recommender.ts`, `components/viewer/ViewingControls.tsx` | `recommender.test.ts`, `viewingIntegration.test.ts` | Implemented — Manual Browser Verification Pending |
+| Group optimization | `engine/grouping/optimizer.ts`, `components/viewer/ExperienceIntelligence.tsx` | `groupOptimizer.test.ts`, `intelligenceIntegration.test.ts` | Verified within bounded search; browser pending |
+| Occupancy simulation | `engine/occupancy/simulator.ts`, `components/Intelligence3D.tsx` | `occupancy.test.ts`, `intelligenceIntegration.test.ts` | Implemented — Manual Browser Verification Pending |
+| Accessibility routes | `engine/accessibility/routes.ts`, `engine/auditorium/modeledWalkways.ts` | `accessibilityRoutes.test.ts`, `intelligenceIntegration.test.ts` | Partial / Known Limitation: modeled geometry, not survey or legal certification |
+| Acoustic estimation and assumptions | `engine/acoustics/estimator.ts`, `docs/CALCULATIONS.md` | `acoustics.test.ts`, `intelligenceIntegration.test.ts` | Partial / Known Limitation: uncalibrated direct-field approximation |
+| Persistent booking and sandbox | `server/booking/service.ts`, `server/db/index.ts`, `app/api/seats/route.ts` | `test/logic/phase2b.test.js`, `db-schema.test.js`, `stabilization.test.js` | Partial / Known Limitation: test sandbox, not real payment or admission |
+| SSE availability | `server/realtime/hub.ts`, `app/api/seats/stream/route.ts`, `hooks/useSeatSync.ts` | `test/logic/phase2b.test.js` | Partial / Known Limitation: process-local, no replay/outbox; multi-instance unverified |
+| Booking ownership | `server/auth/`, `server/booking/service.ts`, `app/api/seats/route.ts` | `test/logic/phase2b.test.js` | Verified in single-process test environment; distributed PostgreSQL races pending |
+| CineView Studio | `app/studio/page.tsx`, `store/useStudioStore.ts`, `components/studio/` | `studioStore.test.ts`, `studioAnalyzer.test.ts`; route smoke | Implemented — Manual Browser Verification Pending |
+| Layout analysis and optimizer | `engine/studio/{analyzer,optimizer,editor}.ts`, `workers/` | `studioAnalyzer.test.ts`, `studioWhatIfOptimizer.test.ts` | Verified bounded model; Worker browser verification pending |
+| What-If and reports | `engine/studio/{whatIf,report}.ts`, `components/studio/StudioWorkspace.tsx` | `studioWhatIfOptimizer.test.ts`, `studioReport.test.ts`, `studioStore.test.ts` | Implemented — Manual Browser Verification Pending |
+| Automated tests | `test/engine/`, `test/logic/`, `e2e/`, `playwright.config.ts` | Vitest and logic suites passed; E2E TypeScript compiled | Partial / Known Limitation: Playwright suite not run here |
+| Measured performance | `scripts/benchmark-engine.ts`, `docs/PERFORMANCE.md` | `npm run bench`; broad-phase equivalence in `productionQuality.test.ts` | Partial / Known Limitation: single-run CPU timings; no browser FPS/GPU profiling |
+| Documented calculations | `docs/CALCULATIONS.md` | engine unit tests listed above | Verified documentation exists; physical results unvalidated |
+| Responsive design and keyboard/ARIA | `components/viewer/ViewerShell.tsx`, `SeatMatrix.tsx`, `components/studio/`, `hooks/useDialogFocus.ts` | seat/viewer logic and `productionQuality.test.ts`; mobile E2E authored | Implemented — Manual Browser Verification Pending |
+| Error handling and security | `server/env.ts`, `server/logger.ts`, `app/api/health/`, `middleware.ts`, `next.config.mjs` | `productionQuality.test.ts`, HTTP smoke | Partial / Known Limitation: 17 npm audit findings (10 moderate, 4 high, 3 critical); CSP/browser and embed bridge review pending |
+| Deployment packaging | `Dockerfile`, `docker-compose.yml`, `.github/workflows/ci.yml`, `docs/DEPLOYMENT.md` | `npm run build`, production-mode Node HTTP smoke | Partial / Known Limitation: Docker/Compose and hosted CI not executed here |
+
+Additional caveats: modeled seats/paths and population inputs are not physical surveys; no accessibility or life-safety certification is made. Relative acoustic SPL is not calibrated. Next.js/Vitest and transitive advisories need a separately validated breaking-upgrade plan. Cross-origin embedding requires an explicit `EMBED_ALLOWED_ORIGINS` allowlist and the existing wildcard postMessage bridge needs origin authentication. Worker policy is checked at header level only. The user-requested browser, mobile and real GPU checks remain outstanding.
+
+Final Phase 7B sequential run: typecheck and lint passed; all logic tests passed; Vitest **17 files / 106 tests passed**; benchmark completed; production build generated **389/389 pages**. HTTP health and requested route/header smoke passed using the production Node bootstrap and in-memory PGLite. Chromium E2E and Docker/Compose remain unexecuted, not passed. See `DEVELOPMENT_PROGRESS.md` for the exact benchmark values and header smoke details.

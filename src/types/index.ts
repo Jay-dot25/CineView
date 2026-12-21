@@ -157,6 +157,10 @@ export interface Seat {
   x: number;
   y: number;
   z: number;
+  /** Optional digital-twin metadata for parametric halls. */
+  yaw?: number;
+  zoneId?: string;
+  accessibility?: "standard" | "wheelchair" | "companion";
   /** Server-authoritative status (synced via /api/seats). */
   status: SeatStatus;
   /**

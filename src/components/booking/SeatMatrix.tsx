@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo } from "react";
+import { Fragment, memo, useMemo } from "react";
+import type { AuditoriumSpec } from "@/engine/auditorium/schema";
+import { obstacleNearSeat } from "@/engine/auditorium/map";
 import type { GridLayout, Seat } from "@/types";
 
 /**
@@ -19,7 +21,10 @@ import type { GridLayout, Seat } from "@/types";
 
 interface Props {
   layout: GridLayout;
+  spec?: AuditoriumSpec;
   selectedIds: string[];
+  groupPreviewIds?: string[];
+  acousticColors?: Record<string,string>;
   onToggle: (id: string) => void;
   onHover?: (id: string | null) => void;
   /** Smaller cells for the in-3D side panel. */
@@ -64,9 +69,12 @@ const STATE = {
   },
 } as const;
 
-export default function SeatMatrix({
+function SeatMatrix({
   layout,
+  spec,
   selectedIds,
+  groupPreviewIds = [],
+  acousticColors,
   onToggle,
   onHover,
   compact = false,
@@ -165,8 +173,13 @@ export default function SeatMatrix({
           const firstTier = seatsInRow[0]?.tier;
           const tier = grid.tiers.find((t) => t.id === firstTier);
 
+          const zone = spec?.zones.find(z=>z.id===spec.rows.find(r=>r.label===entry.label)?.zoneId);
+          const previous=displayRows[entryIndex-1];
+          const previousZone=previous?.kind==='row' ? spec?.rows.find(r=>r.label===previous.label)?.zoneId : undefined;
           return (
-            <div key={entry.label} className="flex items-center gap-2">
+            <Fragment key={entry.label}>
+            {zone && zone.id!==previousZone && <div className="mt-2 px-2 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{zone.kind==='balcony'?'Balcony':'Main Floor'}</div>}
+            <div className="flex items-center gap-2">
               <span
                 className={`shrink-0 pl-2 pr-1.5 text-right font-mono font-medium ${gutterText} ${
                   compact ? "text-[9px]" : "text-[10px]"
@@ -204,7 +217,7 @@ export default function SeatMatrix({
                       onMouseLeave={() => onHover?.(null)}
                       onFocus={() => onHover?.(seat.id)}
                       aria-pressed={selected}
-                      aria-label={`Row ${seat.row} seat ${seat.label || seat.number}, ${seat.tierLabel}, ${seat.status}`}
+                      aria-label={`Seat ${seat.id}, ${seat.category}, ${seat.tierLabel}, ₹${seat.price}, ${seat.accessibility === "wheelchair" ? "wheelchair bay, " : seat.accessibility === "companion" ? "companion seat, " : ""}${spec && obstacleNearSeat(spec,seat) ? "near obstacle, " : ""}${seat.status}${seat.best ? ", recommended best" : ""}`}
                       title={`Row ${seat.row} · Seat ${seat.label || seat.number} · ${seat.tierLabel} ₹${seat.price}${
                         seat.status === "booked"
                           ? " · Occupied"
@@ -212,19 +225,20 @@ export default function SeatMatrix({
                           ? " · On hold"
                           : ""
                       }`}
-                      className={`flex min-w-[26px] shrink-0 items-center justify-center whitespace-nowrap rounded-sm border px-0.5 font-mono font-medium leading-none tabular-nums transition-colors duration-100 ${
+                      className={`flex min-w-[26px] shrink-0 items-center justify-center whitespace-nowrap rounded-sm border px-0.5 font-mono font-medium leading-none tabular-nums transition-colors duration-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
                         palette[state]
-                      }`}
+                      } ${groupPreviewIds.includes(seat.id) ? 'ring-2 ring-sky-400' : seat.best && !selected ? 'ring-2 ring-amber-400' : ''}`}
                       style={{
                         width: cell,
                         height,
                         fontSize: 10,
                         letterSpacing: "-0.02em",
+                        backgroundColor: !selected && acousticColors?.[seat.id] ? acousticColors[seat.id] : undefined,
                       }}
                     >
                       {/* The printed label, so a right-to-left hall shows its
                           own numbering and a wheelchair space shows `W1`. */}
-                      {seat.status === "booked" ? "×" : seat.label || seat.number}
+                      {seat.status === "booked" ? "×" : seat.accessibility === "wheelchair" ? "♿" : seat.accessibility === "companion" ? `C${seat.label}` : spec && obstacleNearSeat(spec,seat) ? `•${seat.label}` : seat.label || seat.number}
                     </button>
                   );
                 })}
@@ -236,9 +250,11 @@ export default function SeatMatrix({
                 </span>
               )}
             </div>
+            </Fragment>
           );
         })}
       </div>
+      {spec && <p className="mt-2 px-2 text-[10px] text-slate-400">♿ Wheelchair bay · C Companion · • Near obstacle</p>}
     </div>
   );
 }
@@ -249,18 +265,22 @@ export default function SeatMatrix({
  * A flat trapezoid in two tones with a mono caption. No gradient mesh, no
  * glow: the shape alone reads as a cinema screen.
  */
+export default memo(SeatMatrix);
+
 export function ScreenBar({
   label,
   tone = "light",
+  curved = false,
 }: {
   label: string;
   tone?: "light" | "dark";
+  curved?: boolean;
 }) {
   return (
     <div className="mx-auto w-full max-w-md px-4">
       <svg viewBox="0 0 400 26" className="w-full" aria-hidden>
-        <path d="M10 22 Q 200 2 390 22 L 390 16 Q 200 -4 10 16 Z" fill="#C8C4B8" />
-        <path d="M10 16 Q 200 -4 390 16" stroke="#AE4B45" strokeWidth="1.5" fill="none" />
+        <path d={curved ? "M10 22 Q 200 2 390 22 L 390 16 Q 200 -4 10 16 Z" : "M10 20 L390 20 L390 14 L10 14 Z"} fill="#C8C4B8" />
+        <path d={curved ? "M10 16 Q 200 -4 390 16" : "M10 14 L390 14"} stroke="#AE4B45" strokeWidth="1.5" fill="none" />
       </svg>
       <p
         className={`mt-1 text-center font-mono text-[9px] font-medium uppercase tracking-[0.3em] ${

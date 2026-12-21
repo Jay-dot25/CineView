@@ -8,28 +8,42 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test:logic": "node test/logic/run-all.js"
+    "test:logic": "node test/logic/run-all.js",
+    "test": "npm run test:logic && npm run test:engine",
+    "test:engine": "vitest run",
+    "bench": "tsx scripts/benchmark-engine.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
-    "@fontsource/ibm-plex-mono": "^5.3.2",
-    "@fontsource/ibm-plex-sans": "^5.3.1",
-    "@react-three/drei": "9.114.0",
+    "@electric-sql/pglite": "^0.6.3",
+    "@react-three/drei": "^9.122.0",
     "@react-three/fiber": "8.17.10",
+    "drizzle-orm": "^0.45.4",
     "next": "^14.2.35",
+    "pg": "^8.23.1",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "three": "0.169.0",
+    "three-stdlib": "^2.36.1",
+    "zod": "^4.6.7",
     "zustand": "4.5.5"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/node": "20.16.10",
+    "@types/pg": "^8.23.1",
     "@types/react": "18.3.11",
     "@types/react-dom": "18.3.0",
     "@types/three": "0.169.0",
     "autoprefixer": "10.4.20",
+    "drizzle-kit": "^0.31.11",
+    "eslint": "^8.57.1",
+    "eslint-config-next": "^14.2.35",
     "jsdom": "^31.3.0",
-    "postcss": "8.4.47",
+    "postcss": "^8.5.35",
     "tailwindcss": "3.4.13",
-    "typescript": "5.6.2"
+    "tsx": "4.23.16",
+    "typescript": "5.6.2",
+    "vitest": "^3.2.7"
   }
 }

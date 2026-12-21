@@ -1,0 +1,31 @@
+import { NextResponse, type NextRequest } from 'next/server';
+import { ZodError } from 'zod';
+import { logEvent } from '@/server/logger';
+import { AuthError } from './index';
+const rates = new Map<string, { count: number; reset: number }>();
+/** Process-local only; use a shared trusted-proxy-aware limiter before deployment. */
+export function rateLimit(request: NextRequest, scope: string, max = 20) {
+  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  const key = `${scope}:${ip}`, now = Date.now();
+  const row = rates.get(key);
+  if (!row || row.reset <= now) rates.set(key, { count: 1, reset: now + 60_000 });
+  else if (++row.count > max) throw new AuthError(429, 'Too many requests');
+  if (rates.size > 10000) for (const [k,v] of rates) if (v.reset <= now) rates.delete(k);
+}
+export function checkOrigin(request: NextRequest) {
+  const origin = request.headers.get('origin');
+  if (origin && origin !== request.nextUrl.origin) throw new AuthError(403, 'Invalid origin');
+}
+export function authError(error: unknown) {
+  if (error instanceof AuthError) return NextResponse.json({ error: error.message }, { status: error.status });
+  if (error instanceof ZodError || error instanceof SyntaxError) return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
+  logEvent('error','api.request_failed');
+  return NextResponse.json({ error: 'Service unavailable' }, { status: 500 });
+}
+
+/** Stream-limited JSON decoding: Content-Length alone is not trusted. */
+export async function readJsonLimited(request:Request,maxBytes=16384):Promise<unknown> {
+ const length=request.headers.get('content-length');if(length&&(!/^\d+$/.test(length)||Number(length)>maxBytes))throw new AuthError(413,'Request body too large');
+ const reader=request.body?.getReader();if(!reader)throw new SyntaxError('Missing request body');const chunks:Uint8Array[]=[];let total=0;try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>maxBytes){await reader.cancel();throw new AuthError(413,'Request body too large');}chunks.push(value);}}finally{reader.releaseLock();}
+ const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}return JSON.parse(new TextDecoder().decode(bytes));
+}

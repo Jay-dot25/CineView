@@ -5,6 +5,7 @@ import { treadsFromLayout, walkwaysFromLayout } from "@/utils/gridScene";
 import { scaledScreen } from "@/config/theatreGeometry";
 import { UNIC } from "@/config/theatreConfig";
 import { useBookingStore } from "@/store/useBookingStore";
+import SpecEnvironment from "./SpecEnvironment";
 
 /**
  * ---------------------------------------------------------------------------
@@ -28,21 +29,21 @@ export default function CinemaEnvironment() {
   const mode = useBookingStore((s) => s.cameraMode);
   const screenScale = useBookingStore((s) => s.screenScale);
 
-  const layout = screening?.layout;
-  const grid = screening?.grid;
-  // The screen as the user has it sized: bounce light and masking follow it.
-  const screen = layout ? scaledScreen(layout, screenScale) : null;
+  if (!screening) return null;
+  if (screening.spec) return <SpecEnvironment spec={screening.spec} mode={mode} />;
+  return <CinemaEnvironmentScene screening={screening} mode={mode} screenScale={screenScale} />;
+}
 
-  const treads = useMemo(
-    () => (layout ? treadsFromLayout(layout) : []),
-    [layout]
-  );
-  const walkways = useMemo(
-    () => (layout ? walkwaysFromLayout(layout) : []),
-    [layout]
-  );
-
-  if (!layout || !grid || !screen) return null;
+function CinemaEnvironmentScene({ screening, mode, screenScale }: {
+  screening: NonNullable<ReturnType<typeof useBookingStore.getState>["screening"]>;
+  mode: ReturnType<typeof useBookingStore.getState>["cameraMode"];
+  screenScale: number;
+}) {
+  const layout = screening.layout;
+  const grid = screening.grid;
+  const screen = scaledScreen(layout, screenScale);
+  const treads = useMemo(() => treadsFromLayout(layout), [layout]);
+  const walkways = useMemo(() => walkwaysFromLayout(layout), [layout]);
 
   const halfW = layout.width / 2;
   const ceiling = layout.ceilingHeight;

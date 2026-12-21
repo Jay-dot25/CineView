@@ -34,6 +34,7 @@ function compileTs(files) {
             outDir: out,
             skipLibCheck: true,
             esModuleInterop: true,
+            resolveJsonModule: true,
             allowJs: true,
             strict: false,
             noEmit: false,

@@ -1,0 +1,14 @@
+import type { AuditoriumSpec } from '../auditorium/schema';
+import { analyzeAuditorium, type StudioAnalysis, type StudioAssumptions } from './analyzer';
+export type Verdict='improved'|'degraded'|'unchanged';
+export function compareAnalyses(baseline:StudioAnalysis,variant:StudioAnalysis){
+ if(JSON.stringify(baseline.assumptions)!==JSON.stringify(variant.assumptions))throw new Error('What-if assumptions must match');
+ const definitions={seatCount:[baseline.seatCount,variant.seatCount,1],validationErrors:[baseline.validation.errors.length,variant.validation.errors.length,-1],validationWarnings:[baseline.validation.warnings.length,variant.validation.warnings.length,-1],meanScore:[baseline.scores.mean,variant.scores.mean,1],p10Score:[baseline.scores.p10,variant.scores.p10,1],obstructedSeats:[baseline.flags.obstructed.length,variant.flags.obstructed.length,-1],meanHorizontalFovDeg:[baseline.angles.horizontalFovDeg.mean,variant.angles.horizontalFovDeg.mean,0],highTiltSeats:[baseline.flags.highTilt.length,variant.flags.highTilt.length,-1],reachableSeats:[baseline.accessibility.reachableSeats,variant.accessibility.reachableSeats,1],verifiedBays:[baseline.accessibility.verifiedBays,variant.accessibility.verifiedBays,1]} as const;
+ const metrics=Object.fromEntries(Object.entries(definitions).map(([key,[a,b,direction]])=>{const delta=b-a;const verdict:Verdict=direction===0||Math.abs(delta)<1e-10?'unchanged':delta*direction>0?'improved':'degraded';return [key,{baseline:a,variant:b,delta,verdict,...(direction===0?{note:'Directional FOV change is not inherently better or worse.'}:{})}];})) as Record<keyof typeof definitions,{baseline:number;variant:number;delta:number;verdict:Verdict;note?:string}>;
+ const unknown=baseline.accessibility.audit.status==='unverified'||variant.accessibility.audit.status==='unverified';
+ if(unknown){for(const key of ['reachableSeats','verifiedBays'] as const){metrics[key].verdict='unchanged';metrics[key].note='Unverified evidence: direction cannot be assessed.';}}
+ const summary=`Variant changes capacity by ${metrics.seatCount.delta}, mean viewing score by ${metrics.meanScore.delta.toFixed(2)}, and obstructed seats by ${metrics.obstructedSeats.delta}. ${unknown?'Egress evidence is unverified for at least one configuration; reachability counts are not comparable proof.':'Egress counts reflect only modeled geometry.'} FOV direction alone is not a quality verdict.`;
+ return {metrics,summary,accessibilityComparable:!unknown};
+}
+export function compareConfigurations(baseline:AuditoriumSpec,variant:AuditoriumSpec,assumptions:StudioAssumptions){const a=analyzeAuditorium(baseline,assumptions),b=analyzeAuditorium(variant,assumptions);return {baseline:a,variant:b,...compareAnalyses(a,b)};}
+export type StudioComparison=ReturnType<typeof compareConfigurations>;

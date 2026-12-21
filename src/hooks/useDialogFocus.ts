@@ -1,0 +1,6 @@
+'use client';
+import { useEffect, useRef, type RefObject } from 'react';
+export function useDialogFocus(active:boolean,onEscape:()=>void):RefObject<HTMLDivElement>{
+ const ref=useRef<HTMLDivElement>(null),close=useRef(onEscape);close.current=onEscape;
+ useEffect(()=>{if(!active)return;const previous=document.activeElement as HTMLElement|null,root=ref.current;if(!root)return;const selector='button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';(root.querySelector<HTMLElement>(selector)??root).focus();const key=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();close.current();return;}if(event.key!=='Tab')return;const items=Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(x=>x.offsetParent!==null);if(!items.length){event.preventDefault();root.focus();return;}const first=items[0],last=items[items.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}};document.addEventListener('keydown',key);return()=>{document.removeEventListener('keydown',key);previous?.focus();};},[active]);return ref;
+}

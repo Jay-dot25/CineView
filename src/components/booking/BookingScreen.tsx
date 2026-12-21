@@ -71,6 +71,11 @@ export default function BookingScreen({
   }, [loadScreening, showtime.id]);
 
   useSeatSync();
+  const ownLocks = useBookingStore((s) => s.ownLockedSeatIds);
+  const lockExpiresAt = useBookingStore((s) => s.lockExpiresAt);
+  const syncStatus = useBookingStore((s) => s.syncStatus);
+  const bookingPhase = useBookingStore((s) => s.booking.phase);
+  const resumeCheckout = useBookingStore((s) => s.resumeCheckout);
 
   /**
    * The store is only populated after the effect above, but the seat matrix
@@ -89,7 +94,7 @@ export default function BookingScreen({
   const active = derived ?? screening;
 
   const layout = active?.layout;
-  const seats = active?.seats ?? [];
+  const seats = useMemo(() => active?.seats ?? [], [active?.seats]);
 
   const summary = useMemo(
     () => selectionSummary(seats, selectedIds),
@@ -104,6 +109,8 @@ export default function BookingScreen({
 
   return (
     <div className="seatmap-light mx-auto max-w-4xl px-3 pb-44 pt-3 sm:px-5">
+      <p className="text-xs text-slate-600" role="status">Availability: {syncStatus}</p>
+      {ownLocks.length > 0 && bookingPhase === 'idle' && lockExpiresAt && lockExpiresAt > Date.now() && <div className="my-2 border border-warn bg-paper-50 p-2 text-sm">You have {ownLocks.length} held seat(s). <button className="underline" onClick={resumeCheckout}>Resume Checkout</button></div>}
       {/* ---------------- Header ---------------- */}
       <div className="flex items-start justify-between gap-3 border-b border-paper-400 pb-3">
         <div className="min-w-0">

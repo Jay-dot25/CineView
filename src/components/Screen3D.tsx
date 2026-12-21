@@ -11,6 +11,7 @@ import {
 import * as THREE from "three";
 import { useBookingStore } from "@/store/useBookingStore";
 import { scaledScreen } from "@/config/theatreGeometry";
+import { createScreenGeometry } from "@/engine/auditorium/renderGeometry";
 
 const PUBLIC_SAMPLE =
   "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4";
@@ -226,10 +227,17 @@ export default function Screen3D() {
   }, [video]);
 
   const layout = useBookingStore((s) => s.screening?.layout ?? null);
+  const specScreen = useBookingStore((s) => s.screening?.spec?.screen);
   const screenScale = useBookingStore((s) => s.screenScale);
   // One definition of "the screen right now": the scale multiplier with the
   // room-width cap applied, height always following the 2.39:1 image.
-  const active = layout ? scaledScreen(layout, screenScale) : null;
+  const legacy = layout ? scaledScreen(layout, screenScale) : null;
+  const width=layout && specScreen ? Math.min(specScreen.width*screenScale,layout.width-0.6) : 0;
+  const active = specScreen && layout ? {width,height:width*specScreen.height/specScreen.width,bottom:specScreen.bottomElevation,center:{x:0,y:specScreen.bottomElevation+width*specScreen.height/specScreen.width/2,z:specScreen.z}} : legacy;
+  const arc = useMemo(()=>specScreen?.kind==='curved' && width>0 ? createScreenGeometry({...specScreen,width,height:width*specScreen.height/specScreen.width,curvatureRadius:specScreen.curvatureRadius! * width/specScreen.width}) : null,[specScreen,width]);
+  useEffect(()=>()=>arc?.dispose(),[arc]);
+  useEffect(()=>()=>{videoTex?.dispose();if(video){video.pause();video.removeAttribute('src');video.load();}},[videoTex,video]);
+  useEffect(()=>()=>canvasTex.dispose(),[canvasTex]);
   const SCREEN = layout && active
     ? {
         width: active.width,
@@ -339,13 +347,13 @@ export default function Screen3D() {
       {/* The screen itself. With a YouTube trailer the plane goes matte
           black — the perspective-aligned iframe above is the picture. */}
       {youtubeId ? (
-        <mesh>
-          <planeGeometry args={[SCREEN.width, SCREEN.height]} />
+        <mesh geometry={arc ?? undefined}>
+          {!arc && <planeGeometry args={[SCREEN.width, SCREEN.height]} />}
           <meshBasicMaterial color="#000000" toneMapped={false} />
         </mesh>
       ) : (
-        <mesh>
-          <planeGeometry args={[SCREEN.width, SCREEN.height]} />
+        <mesh geometry={arc ?? undefined}>
+          {!arc && <planeGeometry args={[SCREEN.width, SCREEN.height]} />}
           <meshBasicMaterial map={map} toneMapped={false} />
         </mesh>
       )}

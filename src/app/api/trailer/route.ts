@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { rateLimit, authError } from "@/server/auth/http";
 import {
   resolveTrailer,
   trailerCacheKey,
@@ -33,9 +35,9 @@ function prune(now: number): void {
 }
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
+  try { rateLimit(req,'trailer',60);
   const params = req.nextUrl.searchParams;
-  const title = params.get("title") ?? "";
-  const url = params.get("url") ?? "";
+  const {title,url}=z.object({title:z.string().max(300),url:z.string().max(2048)}).parse({title:params.get("title")??"",url:params.get("url")??""});
 
   const key = trailerCacheKey(title, url || undefined);
   const now = Date.now();
@@ -48,6 +50,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   prune(now);
   cache.set(key, { value, expires: now + TTL_MS });
   return NextResponse.json(value);
+  } catch(error) { return authError(error); }
 }
 
 /* The cache and env keys are per-request runtime state, never prerendered. */

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import AccountBar from "@/components/account/AccountBar";
 import { usePathname } from "next/navigation";
 import { LOCATION } from "@/data/vijayawadaData";
 import { PinIcon, SearchIcon } from "@/components/ui/icons";
@@ -50,6 +51,9 @@ export default function Navbar() {
           />
         </label>
 
+        <Link href="/auditoriums" className="shrink-0 text-[11px] text-paper-100 hover:underline">Hall demos</Link>
+        <Link href="/studio" aria-current={pathname === "/studio" ? "page" : undefined} className="shrink-0 rounded border border-amber-400/40 px-2 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-400/10">Studio</Link>
+        <AccountBar />
         <nav className="hidden items-center gap-1 sm:flex">
           <Link
             href="/"

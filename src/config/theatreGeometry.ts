@@ -11,6 +11,7 @@ import type {
   ComfortClass,
 } from "@/types";
 import { UNIC } from "@/config/theatreConfig";
+import { legacyPlanarProjection } from "@/engine/viewing/optics";
 
 export type { GridLayout, GridRowSlot };
 
@@ -261,49 +262,11 @@ export function classifyComfort(m: {
  */
 export function seatMetrics(
   pos: { x: number; y: number; z: number },
-  screen: { width: number; bottom: number; z: number },
+  screen: { width: number; height?: number; bottom: number; z: number },
   prevRow: { y: number; z: number } | null
 ): SeatMetrics {
-  const X = pos.x;
-  const Y = Math.max(pos.z - screen.z, 1e-6);
-  const Ze = pos.y + UNIC.EYE_H;
-
-  const halfW = screen.width / 2;
-  const hfov = (Math.atan2(halfW - X, Y) - Math.atan2(-halfW - X, Y)) * DEG;
-
-  const H = screen.width / UNIC.ASPECT;
-  const Zb = screen.bottom;
-  const Zc = Zb + H / 2;
-  const Zt = Zb + H;
-
-  const dH = Math.hypot(X, Y);
-  const vertCenter = Math.atan2(Zc - Ze, dH) * DEG;
-  const vertTop = Math.atan2(Zt - Ze, dH) * DEG;
-  const vertBottom = Math.atan2(Zb - Ze, dH) * DEG;
-
-  const offAxis = Math.atan(Math.abs(X) / Y) * DEG;
-  const distortion = 1 / Math.cos((offAxis * Math.PI) / 180);
-
-  const cValueMm =
-    prevRow === null
-      ? null
-      : Math.round(
-          (Zb + (Ze - Zb) * ((prevRow.z - screen.z) / Y) - (prevRow.y + UNIC.EYE_H)) * 1000
-        );
-
-  const dist3D = Math.hypot(X, Y, Zc - Ze);
-
-  return {
-    hfov,
-    vertCenter,
-    vertTop,
-    vertBottom,
-    offAxis,
-    distortion,
-    cValueMm,
-    dist3D,
-    comfortClass: classifyComfort({ hfov, vertTop, offAxis, cValueMm }),
-  };
+  const metrics = legacyPlanarProjection(pos, screen, prevRow, UNIC.EYE_H);
+  return { ...metrics, comfortClass: classifyComfort(metrics) };
 }
 
 /* ------------------------------------------------------------------ */

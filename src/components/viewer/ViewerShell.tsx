@@ -3,13 +3,19 @@
 import {
   useEffect,
   useRef,
+  useMemo,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { useBookingStore } from "@/store/useBookingStore";
+import { acousticView } from "@/engine/intelligence/viewModels";
+import ExperienceIntelligence from "@/components/viewer/ExperienceIntelligence";
+import ViewingControls from "@/components/viewer/ViewingControls";
 import SeatMatrix, { ScreenBar } from "@/components/booking/SeatMatrix";
 import type { GridLayout } from "@/types";
+import type { AuditoriumSpec } from "@/engine/auditorium/schema";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -48,6 +54,7 @@ interface Props {
   /** Right-hand header actions (close button, re-scan, etc). */
   actions?: ReactNode;
   layout: GridLayout | null;
+  spec?: AuditoriumSpec;
   selectedIds: string[];
   onToggleSeat: (id: string) => void;
   onHoverSeat?: (id: string | null) => void;
@@ -62,12 +69,17 @@ export default function ViewerShell({
   meta,
   actions,
   layout,
+  spec,
   selectedIds,
   onToggleSeat,
   onHoverSeat,
   screenLabel,
   children,
 }: Props) {
+  const groupPreviewIds=useBookingStore(s=>s.groupPreviewIds);
+  const activeOverlay=useBookingStore(s=>s.activeOverlay);
+  const viewerProfile=useBookingStore(s=>s.viewerProfile);
+  const acoustic=useMemo(()=>activeOverlay==='acoustics'?acousticView(spec,viewerProfile):null,[activeOverlay,spec,viewerProfile]);
   const [collapsed, setCollapsed] = useState(false);
   const [mobilePane, setMobilePane] = useState<"map" | "view">("view");
 
@@ -208,13 +220,16 @@ export default function ViewerShell({
                 </div>
 
                 <div className="shrink-0 border-b border-ink-700 px-2 py-2">
-                  <ScreenBar label={screenLabel} tone="dark" />
+                  <ScreenBar label={screenLabel} tone="dark" curved={spec?.screen.kind === "curved"} />
                 </div>
 
                 <div className="min-h-0 flex-1 overflow-auto px-1 py-3 scrollbar-thin">
                   <SeatMatrix
                     layout={layout}
+                    spec={spec}
                     selectedIds={selectedIds}
+                    groupPreviewIds={groupPreviewIds}
+                    acousticColors={acoustic?.colors}
                     onToggle={onToggleSeat}
                     onHover={onHoverSeat}
                     compact
@@ -285,12 +300,15 @@ export default function ViewerShell({
         {hasMap && effectiveMobile === "map" && (
           <div className="flex min-h-0 flex-1 flex-col bg-paper-100 text-slate-800 md:hidden">
             <div className="shrink-0 border-b border-paper-400 px-3 py-2">
-              <ScreenBar label={screenLabel} />
+              <ScreenBar label={screenLabel} curved={spec?.screen.kind === "curved"} />
             </div>
             <div className="min-h-0 flex-1 overflow-auto px-2 py-3 scrollbar-thin">
               <SeatMatrix
                 layout={layout}
+                spec={spec}
                 selectedIds={selectedIds}
+                    groupPreviewIds={groupPreviewIds}
+                    acousticColors={acoustic?.colors}
                 onToggle={onToggleSeat}
                 onHover={onHoverSeat}
               />
@@ -302,6 +320,8 @@ export default function ViewerShell({
         )}
       </div>
 
+      <ExperienceIntelligence />
+      <ViewingControls />
       {/* ------------------------- mobile pane switcher ------------------------ */}
       {hasMap && (
         <div className="z-20 flex shrink-0 border-t border-ink-700 bg-ink-900 md:hidden">

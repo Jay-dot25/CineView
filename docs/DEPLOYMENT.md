@@ -1,0 +1,23 @@
+# Deployment and local verification
+
+> Prototype only. Critical dependency advisories, sandbox payment, process-local SSE/rate limiting, and unverified accessibility and production security prevent real-ticket production use. This packaging is not production certification.
+
+## Local zero-configuration mode
+
+With Node 22: `npm ci && npm run dev`, then open `http://localhost:3000`. Without `DATABASE_URL`, the server migrates and seeds a persistent local PGLite database in `.data/pglite`; `PGLITE_DIR=memory://` is ephemeral. Development can use a process-local signing secret. For a local production-mode preview, set a long random `SESSION_SECRET`, run `npm run build`, then `npm run start`. Production cookies require HTTPS except browser-specific loopback treatment.
+
+## Compose / PostgreSQL
+
+Docker and Compose are required. Copy `.env.example` to `.env` (ignored by Git), set **different strong random** `POSTGRES_PASSWORD` and `SESSION_SECRET`, and set `DATABASE_URL=postgresql://cineview:<URL-encoded-password>@postgres:5432/cineview`. `SESSION_SECRET` must have at least 32 characters and eight distinct characters; this check is not an entropy test. Do not commit secrets or use example values. Set `EMBED_ALLOWED_ORIGINS` to space- or comma-separated exact partner origins as needed. Run `docker compose up --build -d`; check `docker compose ps` and `curl http://127.0.0.1:3000/api/health`. `docker compose down` stops services; the named Postgres volume persists until explicitly removed.
+
+The multi-stage image installs only production dependencies in the final Node 22 stage. `node scripts/start-app.mjs` starts Next, polls `/api/health`, and fails startup if database initialization does not become healthy. That health request calls `getDatabase()`: migrations in `drizzle/` and the existing initial seed run before `SELECT 1`. Compose waits for PostgreSQL readiness before launching the app. `docker compose logs cineview` shows startup status. The service binds host port 3000 to loopback only; place it behind a configured HTTPS reverse proxy for remote access and secure cookies. Store secrets in a deployment secret manager rather than environment files for real deployments. Rehearse database backups, schema upgrades and rollbacks.
+
+The database layer uses a PostgreSQL pool with persistent records, but one local PGlite process is not a multi-instance database. SSE hub and rate limiter are **process-local**, with no durable outbox/replay or distributed rate limiting; two application instances can miss live events. Multi-process migrations, booking concurrency, trusted proxy IP handling and failover require further testing and design. Sandbox checkout is not real payment. Do not assume this Compose configuration is horizontally scalable or production-safe. Container build and Compose execution were not verified in the current environment because the Docker CLI is unavailable.
+
+## `/embed` allowlist and worker CSP
+
+All non-embed routes send `X-Frame-Options: DENY` and `frame-ancestors 'none'`. `/embed` and descendants omit X-Frame-Options and use `frame-ancestors 'self'` plus `EMBED_ALLOWED_ORIGINS`. Only exact HTTP(S) origins are accepted; malformed entries, paths, wildcards and CSP metacharacters are ignored. Empty default means cross-origin extension embedding is **disabled** until the operator explicitly permits the host page's origin. Configure all ancestor origins in nested embedding; CSP evaluates each ancestor. Restart the server after changing environment variables. Only trust partner pages you control: the legacy embed bridge accepts messages without checking `event.origin` and sends messages with `*`; frame allowlisting is not message authentication. Review and harden that bridge before handling sensitive data. The CSP allows `worker-src 'self' blob:`, YouTube iframe origins, blob media and the browser's FileReader/object URLs; browser verification is still needed.
+
+## Tests and operations
+
+Run `npm run typecheck`, `npm run lint`, `npm test`, `npm run bench`, and `npm run build` sequentially. To run browser specs on a machine with the browser and system libraries installed: `npx playwright install --with-deps chromium`, `npm run build`, `npm run test:e2e`. The Playwright config starts an isolated production-mode server on port 4173 and writes its local test database under `.data/playwright-e2e`; do not point it at production data. CI runs unit/build gates on pushes and pull requests, and browser tests on schedule or manual opt-in. A real browser run and independent container/Compose run are outstanding in this environment.
