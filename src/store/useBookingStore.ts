@@ -49,6 +49,7 @@ export interface Screening {
    */
   embed?: {
     domKeys: Map<string, string>;
+    sourceIds?: Map<string, string>;
     movieTitle: string;
     theatreInfo: string;
     sourceUrl?: string;
@@ -97,6 +98,7 @@ export function screeningFromGrid(
     statuses?: Map<string, SeatStatus>;
     /** domKey per seat id, for mapping back to the host page. */
     domKeys?: Map<string, string>;
+    sourceIds?: Map<string, string>;
     /** Seat ids the host page already had selected, in page order. */
     preselected?: string[];
     embed?: { movieTitle: string; theatreInfo: string; sourceUrl?: string };
@@ -153,6 +155,7 @@ export function screeningFromGrid(
       ? {
           ...opts.embed,
           domKeys: opts.domKeys ?? new Map(),
+          sourceIds: opts.sourceIds,
           preselected: opts.preselected ?? [],
         }
       : undefined,

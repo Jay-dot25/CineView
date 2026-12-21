@@ -1,451 +1,74 @@
 "use client";
 
-import {
-  useEffect,
-  useRef,
-  useMemo,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
-} from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useLowGraphics, setLowGraphics } from "@/hooks/useGraphicsMode";
 import { useBookingStore } from "@/store/useBookingStore";
+import { VIEWER_PROFILES } from "@/engine/viewing/optics";
 import { acousticView } from "@/engine/intelligence/viewModels";
 import ExperienceIntelligence from "@/components/viewer/ExperienceIntelligence";
 import ViewingControls from "@/components/viewer/ViewingControls";
 import SeatMatrix, { ScreenBar } from "@/components/booking/SeatMatrix";
-import type { GridLayout } from "@/types";
+import HUD from "@/components/HUD";
+import type { GridLayout, RecommendMode } from "@/types";
 import type { AuditoriumSpec } from "@/engine/auditorium/schema";
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  CloseIcon,
-  GridIcon,
-  CubeIcon,
-} from "@/components/ui/icons";
-
-/**
- * ---------------------------------------------------------------------------
- * ViewerShell: the frame shared by the in-app 3D overlay and `/embed`
- * ---------------------------------------------------------------------------
- * Layout, top to bottom:
- *
- *   [ opaque header: title, counts, actions ]        <- in normal flow, so it
- *                                                       never covers the screen
- *   [ 2D panel | 3D canvas .......... ]              <- desktop: fixed left
- *   [ 2D panel | HUD ................ ]                 panel beside the canvas
- *   [ 2D Map / 3D View tabs ]                        <- mobile only
- *
- * The 2D matrix is a real, interactive twin of the hall: clicking a seat there
- * toggles the same seat in 3D, so neither view is a picture of the other.
- */
-
-/* The draggable 2D/3D split: default ~300px, drag from 220px to 55vw,
-   double-click (or Home) to reset, width remembered across sessions. */
-const PANEL_WIDTH_KEY = "cineview.viewer.panelWidth";
-const PANEL_MIN = 220;
-const PANEL_DEFAULT = 300;
+import { CloseIcon } from "@/components/ui/icons";
 
 interface Props {
-  title: string;
-  subtitle?: string;
-  /** Small mono line under the title, e.g. seat counts or showtime. */
-  meta?: ReactNode;
-  /** Right-hand header actions (close button, re-scan, etc). */
-  actions?: ReactNode;
-  layout: GridLayout | null;
-  spec?: AuditoriumSpec;
-  selectedIds: string[];
-  onToggleSeat: (id: string) => void;
-  onHoverSeat?: (id: string | null) => void;
-  screenLabel: string;
-  /** Canvas + HUD. */
-  children: ReactNode;
+  title:string; subtitle?:string; meta?:ReactNode; actions?:ReactNode;
+  layout:GridLayout|null; spec?:AuditoriumSpec; selectedIds:string[];
+  onToggleSeat:(id:string)=>void; onHoverSeat?:(id:string|null)=>void;
+  screenLabel:string; children:ReactNode; embed?:boolean; embedCanApply?:boolean; onApply?:()=>void;
 }
+type View='map'|'split'|'stage';
+type Drawer='Seat'|'Finder'|'Trailer'|'Analysis';
+const tool='shrink-0 rounded px-2 py-1.5 text-xs text-slate-200 hover:bg-ink-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400';
 
-export default function ViewerShell({
-  title,
-  subtitle,
-  meta,
-  actions,
-  layout,
-  spec,
-  selectedIds,
-  onToggleSeat,
-  onHoverSeat,
-  screenLabel,
-  children,
-}: Props) {
-  const lowGraphics=useLowGraphics();
-  const groupPreviewIds=useBookingStore(s=>s.groupPreviewIds);
-  const activeOverlay=useBookingStore(s=>s.activeOverlay);
-  const viewerProfile=useBookingStore(s=>s.viewerProfile);
-  const acoustic=useMemo(()=>activeOverlay==='acoustics'?acousticView(spec,viewerProfile):null,[activeOverlay,spec,viewerProfile]);
-  const [collapsed, setCollapsed] = useState(false);
-  const [mobilePane, setMobilePane] = useState<"map" | "view">("view");
-
-  /* ---------------- split-pane width ---------------- */
-  const [panelWidth, setPanelWidth] = useState(PANEL_DEFAULT);
-  const [dragging, setDragging] = useState(false);
-  const rowRef = useRef<HTMLDivElement>(null);
-
-  const clampWidth = (v: number) => {
-    const max =
-      typeof window !== "undefined"
-        ? Math.max(PANEL_MIN, Math.round(window.innerWidth * 0.55))
-        : 9999;
-    return Math.max(PANEL_MIN, Math.min(max, Math.round(v)));
-  };
-
-  const updateWidth = (v: number) => {
-    const w = clampWidth(v);
-    setPanelWidth(w);
-    try {
-      localStorage.setItem(PANEL_WIDTH_KEY, String(w));
-    } catch {
-      /* private mode: the width still applies for this session */
-    }
-  };
-
-  // Rehydrate the remembered width after mount (localStorage is client-only).
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(PANEL_WIDTH_KEY);
-      if (raw == null) return;
-      const v = Number(raw);
-      if (Number.isFinite(v)) setPanelWidth(clampWidth(v));
-    } catch {
-      /* ignore */
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const onDividerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    setDragging(true);
-  };
-
-  const onDividerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!dragging || !rowRef.current) return;
-    const left = rowRef.current.getBoundingClientRect().left;
-    updateWidth(e.clientX - left);
-  };
-
-  const onDividerUp = () => {
-    if (!dragging) return;
-    setDragging(false);
-  };
-
-  const onDividerKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const step = e.shiftKey ? 48 : 16;
-    if (e.key === "ArrowLeft") {
-      e.preventDefault();
-      updateWidth(panelWidth - step);
-    } else if (e.key === "ArrowRight") {
-      e.preventDefault();
-      updateWidth(panelWidth + step);
-    } else if (e.key === "Home" || e.key === "Enter") {
-      e.preventDefault();
-      updateWidth(PANEL_DEFAULT);
-      setCollapsed(false);
-    }
-  };
-
-  // The 2D tab is meaningless before a layout exists.
-  const hasMap = !!layout && layout.seats.length > 0;
-  const effectiveMobile = hasMap ? mobilePane : "view";
-
-  return (
-    <div className="flex h-full min-h-0 w-full flex-col bg-ink-950 text-paper-50">
-      {/* ------------------------------- header ------------------------------- */}
-      <header className="z-20 flex shrink-0 items-center gap-3 border-b border-ink-700 bg-ink-900 px-3 py-2 md:px-4">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-2">
-            <p className="truncate text-[13px] font-semibold leading-tight text-paper-50">
-              {title}
-            </p>
-            <span className="hidden shrink-0 font-mono text-[10px] uppercase tracking-[0.14em] text-slate-500 sm:inline">
-              3D
-            </span>
-          </div>
-          {(subtitle || meta) && (
-            <div className="mt-0.5 flex min-w-0 items-center gap-2">
-              {subtitle && (
-                <p className="truncate text-[11px] text-slate-400">{subtitle}</p>
-              )}
-              {meta}
-            </div>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">{actions}</div>
-      </header>
-
-      {/* Dedicated in-flow toolbar: never overlays the canvas or booking HUD. */}
-      <div className="flex shrink-0 justify-end border-b border-ink-700 bg-ink-900 px-3 py-1">
-        <button type="button" aria-pressed={lowGraphics} onClick={()=>setLowGraphics(!lowGraphics)} className="rounded border border-slate-500 bg-slate-900 px-3 py-1.5 text-xs text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400">{lowGraphics?'Enable 3D':'2D Only / Low-Graphics Mode'}</button>
+export default function ViewerShell({title,subtitle,meta,actions,layout,spec,selectedIds,onToggleSeat,onHoverSeat,screenLabel,children,embed=false,embedCanApply=true,onApply}:Props) {
+  const low=useLowGraphics(), [view,setView]=useState<View>('stage'), [drawerOpen,setDrawerOpen]=useState(false),[tab,setTab]=useState<Drawer>('Seat');
+  const s=useBookingStore();
+  const focused=s.screening?.seats.find(x=>x.id===(s.hoveredSeatId ?? s.focusedSeatId));
+  const acoustic=useMemo(()=>s.activeOverlay==='acoustics'?acousticView(spec,s.viewerProfile):null,[s.activeOverlay,spec,s.viewerProfile]);
+  const choose=(mode:RecommendMode)=>{s.setRecommendMode(mode);useBookingStore.getState().recommend();};
+  return <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-ink-950 text-paper-50">
+    <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-ink-700 bg-ink-900 px-3 py-2">
+      <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{title}</p>{subtitle&&<p className="truncate text-[11px] text-slate-400">{subtitle}</p>}</div>
+      {meta}{actions}
+      <div className="flex max-w-full flex-wrap items-center gap-1" aria-label="Viewer controls">
+        {([['map','2D Map'],['split','Split'],['stage','3D Stage']] as const).map(([id,label])=><button key={id} type="button" onClick={()=>setView(id)} aria-pressed={view===id} className={`${tool} ${view===id?'bg-ink-600':''}`}>{label}</button>)}
+        <span aria-hidden className="mx-1 h-5 border-l border-ink-600"/>
+        <button type="button" className={tool} onClick={s.enterSeatView} aria-pressed={s.cameraMode==='firstPerson'}>Seat View</button>
+        <button type="button" className={tool} onClick={()=>s.setCameraMode('center')} aria-pressed={s.cameraMode==='center'}>Center Hall</button>
+        <button type="button" className={tool} onClick={()=>s.setCameraMode('aerial')} aria-pressed={s.cameraMode==='aerial'}>Aerial</button>
+        <button type="button" aria-pressed={low} onClick={()=>setLowGraphics(!low)} className={`${tool} border border-ink-600`}>{low?'Enable 3D':'2D Only / Low-Graphics Mode'}</button>
+        <button type="button" className={`${tool} border border-ink-600`} aria-expanded={drawerOpen} aria-controls="viewer-tools" onClick={()=>setDrawerOpen(!drawerOpen)}>Details & tools</button>
       </div>
-
-      {/* -------------------------------- body -------------------------------- */}
-      <div ref={rowRef} className="relative flex min-h-0 flex-1">
-        {/* Desktop 2D panel */}
-        {hasMap && (
-          <aside
-            style={collapsed ? undefined : { width: panelWidth }}
-            className={`hidden shrink-0 flex-col border-r border-ink-700 bg-ink-900 transition-[width] duration-150 md:flex ${
-              collapsed ? "w-11" : ""
-            } ${dragging ? "duration-0" : ""}`}
-          >
-            {collapsed ? (
-              <button
-                type="button"
-                onClick={() => setCollapsed(false)}
-                title="Show the 2D seat map"
-                aria-label="Show the 2D seat map"
-                className="flex h-11 w-full items-center justify-center border-b border-ink-700 text-slate-400 transition-colors hover:bg-ink-800 hover:text-paper-50"
-              >
-                <ChevronRightIcon size={16} />
-              </button>
-            ) : (
-              <>
-                <div className="flex items-center justify-between border-b border-ink-700 px-3 py-2">
-                  <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-slate-400">
-                    <GridIcon size={12} />
-                    2D seat map
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setCollapsed(true)}
-                    title="Collapse the 2D seat map"
-                    aria-label="Collapse the 2D seat map"
-                    className="grid h-7 w-7 place-items-center text-slate-400 transition-colors hover:text-paper-50"
-                  >
-                    <ChevronLeftIcon size={15} />
-                  </button>
-                </div>
-
-                <div className="shrink-0 border-b border-ink-700 px-2 py-2">
-                  <ScreenBar label={screenLabel} tone="dark" curved={spec?.screen.kind === "curved"} />
-                </div>
-
-                <div className="min-h-0 flex-1 overflow-auto px-1 py-3 scrollbar-thin">
-                  <SeatMatrix
-                    layout={layout}
-                    spec={spec}
-                    selectedIds={selectedIds}
-                    groupPreviewIds={groupPreviewIds}
-                    acousticColors={acoustic?.colors}
-                    onToggle={onToggleSeat}
-                    onHover={onHoverSeat}
-                    compact
-                    tone="dark"
-                  />
-                </div>
-
-                <div className="shrink-0 border-t border-ink-700 px-3 py-2">
-                  <Legend tone="dark" />
-                </div>
-              </>
-            )}
-          </aside>
-        )}
-
-        {/* Desktop split-pane divider: drag, double-click to reset, arrow
-            keys to nudge. Hidden while the panel is collapsed (there is no
-            width to adjust) and below md (the panel is a sheet there). */}
-        {hasMap && !collapsed && (
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize the 2D seat map"
-            aria-valuemin={PANEL_MIN}
-            aria-valuemax={
-              typeof window !== "undefined"
-                ? Math.max(PANEL_MIN, Math.round(window.innerWidth * 0.55))
-                : 9999
-            }
-            aria-valuenow={panelWidth}
-            tabIndex={0}
-            onPointerDown={onDividerDown}
-            onPointerMove={onDividerMove}
-            onPointerUp={onDividerUp}
-            onPointerCancel={onDividerUp}
-            onDoubleClick={() => {
-              updateWidth(PANEL_DEFAULT);
-              setCollapsed(false);
-            }}
-            onKeyDown={onDividerKey}
-            title="Drag to resize · double-click to reset"
-            className={`hidden w-1.5 shrink-0 cursor-col-resize transition-colors duration-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-crimson-400 md:block ${
-              dragging
-                ? "bg-crimson-500 duration-0"
-                : "bg-ink-700 hover:bg-crimson-500"
-            }`}
-          />
-        )}
-
-        {/* 3D canvas + HUD. While the divider is being dragged the wrapper
-            stands down so the WebGL canvas cannot swallow the pointer. */}
-        <div
-          className={`relative min-w-0 flex-1 ${
-            effectiveMobile === "map" ? "max-md:hidden" : ""
-          } ${dragging ? "pointer-events-none" : ""}`}
-        >
-          {/* On a phone the HUD floats over the canvas. A spacer keeps the top
-              of the auditorium clear of it without moving the canvas, so the
-              screen and the rows below it stay unobstructed. */}
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-x-0 top-0 z-0 h-[52px] md:hidden"
-          />
-          {children}
+    </header>
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      {view!=='stage' && layout && <section aria-label="2D seat map" className={`${view==='split'?'w-2/5 max-w-sm':'flex-1'} flex min-w-0 shrink-0 flex-col border-r border-ink-700 bg-ink-900`}>
+        <div className="shrink-0 border-b border-ink-700 p-2"><ScreenBar label={screenLabel} tone="dark" curved={spec?.screen.kind==='curved'}/></div>
+        <div className="min-h-0 flex-1 overflow-auto p-2"><SeatMatrix layout={layout} spec={spec} selectedIds={selectedIds} groupPreviewIds={s.groupPreviewIds} acousticColors={acoustic?.colors} onToggle={onToggleSeat} onHover={onHoverSeat} compact tone="dark"/></div>
+      </section>}
+      <section aria-label="3D auditorium" className={`relative min-w-0 flex-1 ${view==='map'?'hidden':''}`}>
+        {children}
+        {s.hoveredSeatId && focused && <div className="pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-center px-2"><span className="rounded-full bg-ink-900/95 px-3 py-1 text-xs text-paper-50 shadow-lg">Row {focused.row} · Seat {focused.label}{focused.metrics?` · ${focused.metrics.hfov.toFixed(0)}° FOV`:''} · {focused.status}</span></div>}
+      </section>
+      <aside id="viewer-tools" aria-label="Seat details and tools" className={`${drawerOpen?'flex':'hidden'} w-[min(19rem,75%)] min-w-0 shrink-0 flex-col border-l border-ink-700 bg-ink-900`}>
+        <div className="flex shrink-0 flex-wrap border-b border-ink-700" role="tablist" aria-label="Viewer tools">{(['Seat','Finder','Trailer','Analysis'] as Drawer[]).map(name=><button type="button" role="tab" aria-selected={tab===name} key={name} onClick={()=>setTab(name)} className={`${tool} ${tab===name?'bg-ink-600':''}`}>{name}</button>)}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-3 text-xs">
+          {tab==='Seat' && <div className="space-y-3"><h2 className="text-sm font-semibold">Seat details</h2>{focused?<p>Row {focused.row} · Seat {focused.label} · ₹{focused.price}<br/>{focused.metrics?`Modeled FOV ${focused.metrics.hfov.toFixed(1)}°`: 'Viewing metrics unavailable'}</p>:<p className="text-slate-400">Hover or select a chair.</p>}
+            <label className="block">Viewer eye height <select className="mt-1 block w-full bg-ink-800 p-2" value={s.viewerProfile.id} onChange={e=>{const profile=Object.values(VIEWER_PROFILES).find(p=>p.id===e.target.value);if(profile)s.setViewerProfile(profile);}}>{Object.values(VIEWER_PROFILES).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}{s.viewerProfile.id==='custom'&&<option value="custom">Custom</option>}</select></label>
+            <label className="block">Eye above row floor: {s.viewerProfile.seatedEyeHeightM.toFixed(2)} m<input className="block w-full" aria-label="Eye height above row floor" type="range" min="0.5" max="1.5" step="0.01" value={s.viewerProfile.seatedEyeHeightM} onChange={e=>s.setViewerProfile({id:'custom',name:'Custom',seatedEyeHeightM:Number(e.target.value)})}/></label>
+            <label className="block">Screen size: {s.screenScale.toFixed(2)}×<input className="block w-full" aria-label="Screen size" type="range" min="0.8" max="1.3" step="0.05" value={s.screenScale} onChange={e=>s.setScreenScale(Number(e.target.value))}/></label>
+            <button className="rounded border border-ink-600 px-2 py-1" type="button" onClick={()=>s.setCameraMode('side')}>Side View</button>
+            <p className="text-slate-400">Sightlines and dimensions are modeled, not a physical survey.</p></div>}
+          {tab==='Finder' && <div className="space-y-3"><h2 className="text-sm font-semibold">Smart Seat Finder</h2><div className="flex flex-wrap gap-2">{([['bestOverall','Best Overall'],['immersion','Immersion'],['aisleAccess','Aisle']] as const).map(([mode,label])=><button key={mode} className="rounded border border-ink-600 px-2 py-1" type="button" onClick={()=>choose(mode)}>{label}</button>)}<button type="button" className="rounded border border-ink-600 px-2 py-1" onClick={()=>setTab('Analysis')}>Group</button></div>{s.recommendation&&<p>{s.recommendation.reason}</p>}</div>}
+          {tab==='Trailer' && <div className="space-y-3"><h2 className="text-sm font-semibold">Trailer preview</h2><p>{s.trailerLabel}</p><div className="flex gap-2"><button className="rounded border border-ink-600 px-2 py-1" onClick={s.toggleTrailerPlay}>{s.trailerPlaying?'Pause':'Play'}</button><button className="rounded border border-ink-600 px-2 py-1" onClick={s.toggleTrailerMute}>{s.trailerMuted?'Unmute':'Mute'}</button></div><label className="block">YouTube URL or ID<input className="mt-1 w-full bg-ink-800 p-2" value={s.trailerOverride} onChange={e=>s.setTrailerOverride(e.target.value)}/></label></div>}
+          <div className={tab==='Analysis'?'':'hidden'}><ExperienceIntelligence/><ViewingControls/><div id="viewer-model-controls"/></div>
         </div>
-
-        {/* Mobile 2D sheet */}
-        {hasMap && effectiveMobile === "map" && (
-          <div className="flex min-h-0 flex-1 flex-col bg-paper-100 text-slate-800 md:hidden">
-            <div className="shrink-0 border-b border-paper-400 px-3 py-2">
-              <ScreenBar label={screenLabel} curved={spec?.screen.kind === "curved"} />
-            </div>
-            <div className="min-h-0 flex-1 overflow-auto px-2 py-3 scrollbar-thin">
-              <SeatMatrix
-                layout={layout}
-                spec={spec}
-                selectedIds={selectedIds}
-                    groupPreviewIds={groupPreviewIds}
-                    acousticColors={acoustic?.colors}
-                onToggle={onToggleSeat}
-                onHover={onHoverSeat}
-              />
-            </div>
-            <div className="shrink-0 border-t border-paper-400 bg-paper-50 px-3 py-2">
-              <Legend tone="light" />
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Keep expanded analysis sections from consuming the viewer and forcing
-          its bottom-anchored booking HUD up into the graphics toolbar. */}
-      <div className="max-h-[40%] shrink-0 overflow-y-auto">
-        <ExperienceIntelligence />
-        <ViewingControls />
-      </div>
-      {/* ------------------------- mobile pane switcher ------------------------ */}
-      {hasMap && (
-        <div className="z-20 flex shrink-0 border-t border-ink-700 bg-ink-900 md:hidden">
-          <PaneButton
-            active={effectiveMobile === "view"}
-            onClick={() => setMobilePane("view")}
-            icon={<CubeIcon size={15} />}
-            label="3D View"
-          />
-          <PaneButton
-            active={effectiveMobile === "map"}
-            onClick={() => setMobilePane("map")}
-            icon={<GridIcon size={15} />}
-            label="2D Map"
-            trailing={
-              selectedIds.length > 0 ? (
-                <span className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-sm bg-crimson-600 px-1 font-mono text-[9px] font-semibold text-paper-50">
-                  {selectedIds.length}
-                </span>
-              ) : null
-            }
-          />
-        </div>
-      )}
+      </aside>
     </div>
-  );
+    <HUD embed={embed} embedCanApply={embedCanApply} onApply={onApply}/>
+  </div>;
 }
 
-function PaneButton({
-  active,
-  onClick,
-  icon,
-  label,
-  trailing,
-}: {
-  active: boolean;
-  onClick: () => void;
-  icon: ReactNode;
-  label: string;
-  trailing?: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`flex h-12 flex-1 items-center justify-center gap-1.5 border-t-2 text-[12px] font-medium transition-colors duration-100 ${
-        active
-          ? "border-crimson-500 text-paper-50"
-          : "border-transparent text-slate-400"
-      }`}
-    >
-      {icon}
-      {label}
-      {trailing}
-    </button>
-  );
-}
-
-/**
- * Legend.
- *
- * Each swatch is the real tile style from `SeatMatrix`, not an approximation,
- * so the legend cannot drift away from the map it explains.
- */
-function Legend({ tone }: { tone: "light" | "dark" }) {
-  const items =
-    tone === "dark"
-      ? [
-          { label: "Available", cls: "border-emerald-600 bg-ink-700" },
-          { label: "Selected", cls: "border-crimson-400 bg-crimson-500" },
-          { label: "Occupied", cls: "border-ink-800 bg-ink-950" },
-        ]
-      : [
-          { label: "Available", cls: "border-emerald-600 bg-paper-50" },
-          { label: "Selected", cls: "border-crimson-600 bg-crimson-500" },
-          { label: "Occupied", cls: "border-paper-400/70 bg-paper-300" },
-        ];
-  return (
-    <ul className="flex items-center justify-between gap-2">
-      {items.map((it) => (
-        <li key={it.label} className="flex items-center gap-1.5">
-          <span className={`h-3 w-3 rounded-sm border ${it.cls}`} />
-          <span
-            className={`font-mono text-[9px] uppercase tracking-[0.1em] ${
-              tone === "dark" ? "text-slate-300" : "text-slate-700"
-            }`}
-          >
-            {it.label}
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/** Shared header close button, so both viewers look identical. */
-export function CloseButton({
-  onClick,
-  label,
-}: {
-  onClick: () => void;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="flex h-8 items-center gap-1.5 border border-ink-600 px-2.5 text-[11px] font-medium text-slate-300 transition-colors duration-100 hover:border-ink-500 hover:text-paper-50"
-      aria-label={label}
-    >
-      <CloseIcon size={13} />
-      <span className="hidden sm:inline">{label}</span>
-    </button>
-  );
-}
+export function CloseButton({onClick,label}:{onClick:()=>void;label:string}) {return <button type="button" onClick={onClick} aria-label={label} className="flex h-8 items-center gap-1 border border-ink-600 px-2 text-xs"><CloseIcon size={13}/><span className="hidden sm:inline">{label}</span></button>;}

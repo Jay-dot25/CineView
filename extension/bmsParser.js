@@ -159,10 +159,11 @@
     if (!stroked && isSoldGrey(f) && isNearWhite(f) && isLightText(t)) return "booked";
 
     if (isGreenStroke(t) || isAmberStroke(t)) return "available";
-    if (stroked && isNearWhite(f)) return "available";
+    if (stroked) return "available";
     if (isNearWhite(f) && (isLightText(t) || t === null)) return "available";
     if (!stroked && isSoldGrey(f)) return "booked";
-    return "available";
+    // Unknown colours are not evidence that a seat can be sold.
+    return "booked";
   }
 
   /* ------------------------------------------------------------------ */
@@ -491,7 +492,7 @@
         fill: cand.fill,
         stroke: cand.stroke,
         textFill: null,
-        status: "available",
+        status: statusFromColors(cand.fill, cand.stroke, null),
         source: "canvas",
       });
     }
@@ -589,7 +590,7 @@
         height: finiteOr(seat.height, 22) || 22,
         fill: seat.fill,
         stroke: seat.stroke,
-        status: String(seat.status || "available"),
+        status: String(seat.status || "booked"),
       });
     });
     report.used = usable.length;
@@ -782,14 +783,14 @@
    *
    * `bmsMapperEngine` reports `available | sold | selected | unknown`, the
    * first three straight from the page's colours. `sold` is the payload's
-   * `booked`, and an unclassifiable colour becomes `available` — the same
-   * assumption the canvas path has always made when no colour spoke.
+   * `booked`, and an unclassifiable colour is conservatively not selectable.
    */
   function mapperStatus(status) {
     var s = String(status || "").toLowerCase();
     if (s === "sold" || s === "booked") return "booked";
     if (s === "selected") return "selected";
-    return "available";
+    if (s === "available") return "available";
+    return "booked";
   }
 
   /**
@@ -1611,7 +1612,7 @@
           id: id,
           label: label,
           colIndex: s.colIndex === undefined ? 0 : s.colIndex,
-          status: s.status || "available",
+          status: s.status || "booked",
           domKey: key,
         });
       });

@@ -12,7 +12,7 @@ import { payloadToGrid } from "./payloadToGrid";
  * header keep working unchanged.
  */
 export function screeningFromPayload(payload: EmbedLayoutPayload): Screening {
-  const { grid, extras, statuses } = payloadToGrid(payload);
+  const { grid, extras, statuses, sourceToGrid } = payloadToGrid(payload);
 
   const showtime: Showtime = {
     id: `embed-${(payload.sourceUrl ?? payload.movieTitle)
@@ -35,8 +35,8 @@ export function screeningFromPayload(payload: EmbedLayoutPayload): Screening {
     availability: "available",
   };
 
-  const domKeys = new Map<string, string>();
-  for (const [seatId, extra] of extras) domKeys.set(seatId, extra.domKey);
+  const domKeys = new Map<string, string>(), sourceIds = new Map<string, string>();
+  for (const [seatId, extra] of extras) { domKeys.set(seatId, extra.domKey); sourceIds.set(seatId, extra.sourceId); }
 
   /* The seats the user already picked on the page, in the order they appear on
      the map. `statuses` says a seat is `selected`; this says which ones, and
@@ -45,7 +45,8 @@ export function screeningFromPayload(payload: EmbedLayoutPayload): Screening {
   for (const row of [...payload.rows].sort((a, b) => a.rowIndex - b.rowIndex)) {
     for (const seat of row.seats) {
       if (seat.status !== "selected") continue;
-      if (!preselected.includes(seat.id)) preselected.push(seat.id);
+      const gridId = sourceToGrid.get(seat.id);
+      if (gridId && !preselected.includes(gridId)) preselected.push(gridId);
     }
   }
 
@@ -54,6 +55,7 @@ export function screeningFromPayload(payload: EmbedLayoutPayload): Screening {
     occupancy: 0,
     statuses,
     domKeys,
+    sourceIds,
     preselected,
     embed: {
       movieTitle: payload.movieTitle,

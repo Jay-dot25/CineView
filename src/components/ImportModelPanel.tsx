@@ -14,7 +14,7 @@ export default function ImportModelPanel({model,setModel,room,showtimeId}:{model
     catch(error){if(current===serial.current)setMessage(error instanceof Error?error.message:'Could not load model.');}
   };
   const update=(patch:Partial<ModelState>)=>{if(model)setModel({...model,...patch});};
-  return <details className="absolute right-3 top-14 z-20 max-h-[45vh] w-60 overflow-y-auto rounded md:top-3 border border-ink-600 bg-ink-900/95 p-2 text-xs text-paper-100">
+  return <details className="mt-2 rounded border border-ink-600 bg-ink-900 p-2 text-xs text-paper-100">
     <summary className="cursor-pointer font-semibold">Import 3D Model</summary>
     <p className="mt-2 text-slate-300">Local GLB, embedded glTF or OBJ, max 25 MiB. IFC/BIM and CAD need external conversion.</p>
     <input className="mt-2 w-full text-[10px]" aria-label="Import 3D model" type="file" accept=".glb,.gltf,.obj" onChange={e=>{const file=e.target.files?.[0];if(file) void load(file);e.target.value='';}} />

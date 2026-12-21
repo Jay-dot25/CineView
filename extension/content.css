@@ -344,3 +344,6 @@ html.cineview-locked body {
     transition: none !important;
   }
 }
+
+/* Prefer the booking map header when the host exposes one. */
+.cineview-fab.cineview-inline { position: static !important; margin: 4px 8px !important; }

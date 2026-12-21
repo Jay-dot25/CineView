@@ -20,7 +20,7 @@
   "use strict";
 
   /* Both sites use the same route token, with or without the hyphen. */
-  var SEAT_LAYOUT_PATH = /\/seat-?layout(\/|$|\?)/i;
+  var SEAT_LAYOUT_PATH = /\/(?:seat-?layout|seat-?selection|booktickets)(\/|$|\?)/i;
   var LOCAL_TEST_ROUTE = /^\/test\/district-seatmap\.html$/i;
   var LOCAL_BMS_TEST_ROUTE = /^\/test\/bms-seatmap\.html$/i;
 

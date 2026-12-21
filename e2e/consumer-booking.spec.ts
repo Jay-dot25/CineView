@@ -7,8 +7,10 @@ test('hall exploration, isolated group preview and sandbox booking lifecycle',as
  await expect(page.getByLabel('Auditorium')).toHaveValue('curved-dolby');
  await page.getByRole('button',{name:'2D Only / Low-Graphics Mode'}).click();
  await expect(page.getByText('2D-only mode is active.')).toBeVisible();
+ await page.getByRole('button',{name:'Details & tools'}).click();
+ await page.getByRole('tab',{name:'Analysis',exact:true}).click();
  await page.getByText('Viewing analysis & comparison').click();
- await page.getByLabel('Viewer eye height').selectOption('child');
+ await page.getByLabel('Viewer eye height', {exact:true}).selectOption('child');
  await page.getByLabel('Recommendation profile').selectOption('best-comfort');
  await expect(page.getByRole('status').filter({hasText:'Best available'})).toBeVisible({timeout:30_000});
  await page.getByText('Experience Intelligence').click();
@@ -17,14 +19,14 @@ test('hall exploration, isolated group preview and sandbox booking lifecycle',as
  await page.getByRole('button',{name:'Find group'}).click();
  await expect(page.getByRole('button',{name:'Select These Seats'})).toBeEnabled();
  await page.getByRole('button',{name:'Select These Seats'}).click();
- const proceed=page.getByRole('button',{name:'Proceed',exact:true}).filter({visible:true}).first();
+ const proceed=page.getByRole('button',{name:'Confirm Seats',exact:true}).filter({visible:true}).first();
  const toggle=page.getByRole('button',{name:'Enable 3D'});
  const toggleBox=await toggle.boundingBox(),proceedBox=await proceed.boundingBox();
  expect(toggleBox).not.toBeNull();expect(proceedBox).not.toBeNull();
  expect(
   toggleBox!.x+toggleBox!.width<=proceedBox!.x || proceedBox!.x+proceedBox!.width<=toggleBox!.x ||
   toggleBox!.y+toggleBox!.height<=proceedBox!.y || proceedBox!.y+proceedBox!.height<=toggleBox!.y,
-  `Graphics toggle ${JSON.stringify(toggleBox)} must not overlap Proceed ${JSON.stringify(proceedBox)}`,
+  `Graphics toggle ${JSON.stringify(toggleBox)} must not overlap Confirm Seats ${JSON.stringify(proceedBox)}`,
  ).toBe(true);
  await proceed.click();
  const dialog=page.getByRole('dialog',{name:'Confirm booking'});await expect(dialog).toBeVisible();

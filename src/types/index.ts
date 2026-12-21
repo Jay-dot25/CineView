@@ -6,7 +6,7 @@ export type SeatStatus = "available" | "locked" | "booked";
 /** Display status blends the server status with local selection overlays. */
 export type DisplayStatus = "available" | "locked" | "booked" | "selected";
 
-export type CameraMode = "aerial" | "side" | "firstPerson";
+export type CameraMode = "aerial" | "side" | "center" | "firstPerson";
 
 /** UNIC / IS 4878 comfort classification (worst of the four rule checks). */
 export type ComfortClass = "Good" | "Acceptable" | "Poor" | "Unacceptable";

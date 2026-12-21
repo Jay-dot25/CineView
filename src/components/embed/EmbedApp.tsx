@@ -2,14 +2,15 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import HUD from "@/components/HUD";
 import ViewerShell from "@/components/viewer/ViewerShell";
 import { Canvas3DSkeleton, EmbedSkeleton } from "@/components/ui/skeletons";
 import { RefreshIcon } from "@/components/ui/icons";
 import { useBookingStore } from "@/store/useBookingStore";
+import { trustedParentOrigin } from "@/embed/security";
 import { screeningFromPayload, screenIdentity } from "@/embed/embedScreening";
 import {
   isLoadLayoutMessage,
+  isEmbedLayoutPayload,
   MSG_ACK,
   MSG_READY,
   MSG_SEAT_TOGGLED,
@@ -46,7 +47,10 @@ const SceneCanvas = dynamic(() => import("@/components/SceneCanvas"), {
  * the page still means zero seats here: nothing is invented.
  * ---------------------------------------------------------------------------
  */
-export default function EmbedApp() {
+export default function EmbedApp({allowedOrigins}:{allowedOrigins:string[]}) {
+  const parentOrigin = useRef<string | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [hostSelected, setHostSelected] = useState<string[]>([]);
   const [payload, setPayload] = useState<EmbedLayoutPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** True when the geometry came from the saved layout cache. */
@@ -89,7 +93,7 @@ export default function EmbedApp() {
         const built = screeningFromPayload(next);
         if (built.seats.length === 0) {
           setError("That seat map had no seats in it.");
-          return;
+          return false;
         }
         setError(null);
         setPayload(next);
@@ -103,11 +107,22 @@ export default function EmbedApp() {
         const key = screenIdentity(next);
         const sameScreen = screenKeyRef.current === key;
         const firstLoad = screenKeyRef.current === null;
+        const sourceToGrid = new Map(Array.from(built.embed?.sourceIds ?? []).map(([gridId,sourceId])=>[sourceId,gridId]));
+        const hostSelection = next.rows.flatMap(row => row.seats.filter(seat => seat.status === "selected").map(seat => sourceToGrid.get(seat.id)).filter((id):id is string=>!!id));
+        lastSent.current = new Set(hostSelection);
+        setHostSelected(hostSelection);
         screenKeyRef.current = key;
         loadScreeningObject(built, {
           preserveSelection:
             opts.rescan === true || opts.cached === true || sameScreen,
         });
+        // On a live re-scan the booking page, not our preview, is authoritative.
+        if (!firstLoad && sameScreen) {
+          const available = new Set(built.seats.filter(seat => seat.status === "available").map(seat => seat.id));
+          const selected = hostSelection.filter(id => available.has(id)).slice(0, 8);
+          const current = useBookingStore.getState();
+          useBookingStore.setState({selectedSeatIds:selected, focusedSeatId:built.seats.some(seat=>seat.id===current.focusedSeatId) ? current.focusedSeatId : selected[0] ?? null});
+        }
 
         // Did BookMyShow confirm the seat we asked it to select?
         if (!firstLoad && sameScreen && pendingConfirmRef.current) {
@@ -127,12 +142,14 @@ export default function EmbedApp() {
             setToast("Previewing in 3D — select on BookMyShow if needed");
           }
         }
+        return true;
       } catch (e) {
         setError(
           e instanceof Error
             ? `Could not read the seat map: ${e.message}`
             : "Could not read the seat map."
         );
+        return false;
       }
     },
     [loadScreeningObject]
@@ -140,7 +157,11 @@ export default function EmbedApp() {
 
   /* ---------------- message channel ---------------- */
   useEffect(() => {
+    const candidate = new URLSearchParams(window.location.search).get("parentOrigin");
+    parentOrigin.current = trustedParentOrigin(candidate, window.location.origin, allowedOrigins);
+    setConnected(!!parentOrigin.current && window.parent !== window);
     const onMessage = (e: MessageEvent) => {
+      if (!parentOrigin.current || e.source !== window.parent || e.origin !== parentOrigin.current) return;
       const data = e.data;
       if (!data || typeof data !== "object") return;
       const type = (data as { type?: unknown }).type;
@@ -149,29 +170,45 @@ export default function EmbedApp() {
         // The content script sets `rescan: true` when it re-parses the same
         // screen because the page's statuses changed but the geometry did not.
         const meta = data as { rescan?: boolean; layoutSource?: string };
-        apply(data.payload, {
+        if (!apply(data.payload, {
           rescan: meta.rescan === true,
           cached: meta.layoutSource === "cached",
-        });
+        })) {
+          window.parent.postMessage({type:"CINEVIEW_ERROR",error:"Unable to build this seat map."},parentOrigin.current);
+          return;
+        }
         /* Acknowledge, so the host stops its retry loop and can clear its
            loading state on evidence rather than on a timer. */
         const ack = { type: MSG_ACK };
-        window.parent?.postMessage(ack, "*");
-        if (window.top && window.top !== window.parent) {
-          window.top.postMessage(ack, "*");
-        }
+        window.parent.postMessage(ack, parentOrigin.current);
+        return;
+      }
+
+      if (type === "CINEVIEW_LOAD_LAYOUT") {
+        setError("Invalid or unsupported seat-map layout.");
+        window.parent.postMessage({type:"CINEVIEW_ERROR",error:"Invalid or unsupported seat-map layout."},parentOrigin.current);
         return;
       }
 
       if (type === MSG_TOGGLE_SEAT) {
         const id = (data as { seatId?: unknown }).seatId;
-        if (typeof id === "string") toggleSeat(id);
+        if (typeof id === "string") {
+          const ids = useBookingStore.getState().screening?.embed?.sourceIds;
+          const gridId = ids ? Array.from(ids).find(([, sourceId])=>sourceId===id)?.[0] : id;
+          if (gridId) {
+            toggleSeat(gridId);
+            // The host already made this change; never echo it back as a click.
+            const selected = useBookingStore.getState().selectedSeatIds;
+            lastSent.current = new Set(selected);
+            setHostSelected(selected);
+          }
+        }
         return;
       }
 
       // The host asking "are you there?" so it can (re)send the map.
       if (type === "CINEVIEW_PING") {
-        window.parent?.postMessage({ type: MSG_READY }, "*");
+        window.parent.postMessage({ type: MSG_READY }, parentOrigin.current);
       }
     };
     window.addEventListener("message", onMessage);
@@ -180,10 +217,7 @@ export default function EmbedApp() {
     // mount this iframe inside a shadow root or a nested frame.
     const announce = () => {
       const msg = { type: MSG_READY };
-      window.parent?.postMessage(msg, "*");
-      if (window.top && window.top !== window.parent) {
-        window.top.postMessage(msg, "*");
-      }
+      if (parentOrigin.current && window.parent !== window) window.parent.postMessage(msg, parentOrigin.current);
     };
     announce();
     const retry = setTimeout(announce, 400);
@@ -194,7 +228,7 @@ export default function EmbedApp() {
       clearTimeout(retry);
       clearTimeout(retry2);
     };
-  }, [apply, toggleSeat]);
+  }, [allowedOrigins, apply, toggleSeat]);
 
   /* ---------------- mirror selection back ---------------- */
   /**
@@ -217,20 +251,18 @@ export default function EmbedApp() {
     const post = (seatId: string, selected: boolean) => {
       const domKey = domKeys.get(seatId);
       if (!domKey) return;
+      const sourceId = screening?.embed?.sourceIds?.get(seatId) ?? seatId;
       const msg: SeatToggledMessage = {
         type: MSG_SEAT_TOGGLED,
-        seatId,
+        seatId:sourceId,
         domKey,
         selected,
       };
-      window.parent?.postMessage(msg, "*");
-      if (window.top && window.top !== window.parent) {
-        window.top.postMessage(msg, "*");
-      }
+      if (parentOrigin.current && window.parent !== window) window.parent.postMessage(msg, parentOrigin.current);
       // Remember what we asked for, so the next refresh can tell whether
       // BookMyShow actually confirmed it.
-      if (selected) pendingConfirmRef.current = seatId;
-      else if (pendingConfirmRef.current === seatId) {
+      if (selected) pendingConfirmRef.current = sourceId;
+      else if (pendingConfirmRef.current === sourceId) {
         pendingConfirmRef.current = null;
       }
     };
@@ -244,6 +276,16 @@ export default function EmbedApp() {
   /* ---------------- dev fallback ---------------- */
   useEffect(() => {
     if (payload) return;
+    if (window.parent === window && window.location.hash.startsWith("#layout=")) {
+      try {
+        const raw = window.location.hash.slice(8);
+        if (raw.length > 300000) throw new Error("Snapshot is too large");
+        const parsed: unknown = JSON.parse(decodeURIComponent(raw));
+        if (!isEmbedLayoutPayload(parsed)) throw new Error("Invalid layout snapshot");
+        apply(parsed);
+      } catch (e) { setError(e instanceof Error ? e.message : "Invalid layout snapshot"); }
+      return;
+    }
     const t = setTimeout(() => {
       if (payload) return;
       // Only auto-load the sample when nobody is driving us from a host page.
@@ -254,13 +296,11 @@ export default function EmbedApp() {
 
   /** Ask the content script to re-parse; it replies with a `rescan` layout. */
   const rescan = useCallback(() => {
-    window.parent?.postMessage({ type: "CINEVIEW_RESCAN" }, "*");
-    if (window.top && window.top !== window.parent) {
-      window.top.postMessage({ type: "CINEVIEW_RESCAN" }, "*");
-    }
+    if (parentOrigin.current && window.parent !== window) window.parent.postMessage({ type: "CINEVIEW_RESCAN" }, parentOrigin.current);
   }, []);
 
   const layout = screening?.layout ?? null;
+  const embedCanApply = connected && selectedIds.length === hostSelected.length && selectedIds.every(id=>hostSelected.includes(id));
 
   /* The BMS theatre line arrives as `Venue | Date | Time`. The venue is the
      subtitle; the schedule suffix belongs to the header, not glued onto the
@@ -303,6 +343,9 @@ export default function EmbedApp() {
   return (
     <div className="h-screen w-screen overflow-hidden">
       <ViewerShell
+        embed
+        embedCanApply={embedCanApply}
+        onApply={()=>{ if (embedCanApply && parentOrigin.current && window.parent !== window) window.parent.postMessage({type:'CINEVIEW_APPLY'},parentOrigin.current); }}
         title={payload?.movieTitle ?? "Live seat map"}
         subtitle={subtitle}
         meta={meta}
@@ -343,7 +386,6 @@ export default function EmbedApp() {
         <div className="absolute inset-0">
           <SceneCanvas />
         </div>
-        <HUD />
         {/* Non-blocking nudge when the page did not confirm the pick: the
             preview stays, the camera stays, only the expectation shifts. */}
         {toast && (

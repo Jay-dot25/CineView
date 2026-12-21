@@ -115,7 +115,7 @@ export interface ToggleSeatMessage {
  * real button; `seatId` is included for diagnostics and for hosts that key
  * their own state by seat id.
  */
-export const MSG_SEAT_TOGGLED = "CINEVIEW_TOGGLE_SEAT_APPLY";
+export const MSG_SEAT_TOGGLED = "CINEVIEW_TOGGLE_SEAT";
 
 export interface SeatToggledMessage {
   type: typeof MSG_SEAT_TOGGLED;
@@ -150,13 +150,29 @@ export function isLoadLayoutMessage(data: unknown): data is LoadLayoutMessage {
   if (!data || typeof data !== "object") return false;
   const m = data as Record<string, unknown>;
   if (m.type !== MSG_LOAD_LAYOUT) return false;
-  const p = m.payload as Record<string, unknown> | undefined;
-  if (!p || typeof p !== "object") return false;
-  return (
-    typeof p.movieTitle === "string" &&
-    typeof p.theatreInfo === "string" &&
-    Array.isArray(p.rows) &&
-    Array.isArray(p.tiers) &&
-    (p.screenPosition === "bottom" || p.screenPosition === "top")
-  );
+  return isEmbedLayoutPayload(m.payload);
+}
+
+/** Bound and validate untrusted live/snapshot input before allocating a grid. */
+export function isEmbedLayoutPayload(value: unknown): value is EmbedLayoutPayload {
+  if (!value || typeof value !== 'object') return false;
+  const p = value as Partial<EmbedLayoutPayload>;
+  const str = (v:unknown, max=300) => typeof v === 'string' && v.length <= max;
+  if (!str(p.movieTitle) || !str(p.theatreInfo,1000) || (p.screenPosition !== 'top' && p.screenPosition !== 'bottom') ||
+      (p.screenName !== undefined && !str(p.screenName)) || (p.sourceUrl !== undefined && !str(p.sourceUrl,2048)) ||
+      !Array.isArray(p.rows) || p.rows.length < 1 || p.rows.length > 100 || !Array.isArray(p.tiers) || p.tiers.length > 100) return false;
+  if (!p.tiers.every(t => t && str(t.name) && Number.isFinite(t.price) && t.price >= 0 && Array.isArray(t.rowLabels) && t.rowLabels.length <= 100 && t.rowLabels.every(r=>str(r,40)))) return false;
+  const ids = new Set<string>(), rows = new Set<string>(), indices = new Set<number>();
+  let count = 0;
+  for (const row of p.rows) {
+    if (!row || !str(row.rowLabel,40) || !row.rowLabel || rows.has(row.rowLabel) || !Number.isInteger(row.rowIndex) || row.rowIndex < 0 || row.rowIndex >= 100 || indices.has(row.rowIndex) || typeof row.hasCrossAisleBefore !== 'boolean' || !str(row.tierName) || !Number.isFinite(row.price) || row.price < 0 || !Array.isArray(row.seats) || row.seats.length > 160) return false;
+    rows.add(row.rowLabel); indices.add(row.rowIndex);
+    const columns = new Set<number>();
+    for (const seat of row.seats) {
+      if (!seat || !str(seat.id,100) || !seat.id || ids.has(seat.id) || !str(seat.label,40) || !seat.label || !str(seat.domKey,300) || !Number.isInteger(seat.colIndex) || seat.colIndex < 0 || seat.colIndex >= 160 || columns.has(seat.colIndex) || !['available','selected','booked'].includes(seat.status)) return false;
+      ids.add(seat.id); columns.add(seat.colIndex); count++;
+      if (count > 5000) return false;
+    }
+  }
+  return count > 0;
 }

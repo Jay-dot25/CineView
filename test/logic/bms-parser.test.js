@@ -748,6 +748,7 @@ console.log("\nframes: a repaint replaces the frame, it does not join it");
 /* ------------------------------------------------------------------ */
 
 console.log("\ncolours: the two greys BMS actually draws");
+check("unknown colours do not create selectable seats", win.__CineViewBmsParser.statusFromColors("rgb(20,30,80)", "rgb(10,10,10)", "rgb(10,10,10)") === "booked");
 {
   const P = win.__CineViewBmsParser;
   check("#eeeeee solid is booked",

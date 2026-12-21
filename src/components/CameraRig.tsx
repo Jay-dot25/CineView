@@ -10,7 +10,8 @@ import {
   isLookDrag,
   resetSeatLook,
 } from "@/utils/seatLook";
-import { eyeHeightAboveFloor } from "@/engine/viewing/optics";
+import { viewerEyePosition } from "@/engine/viewing/optics";
+import { activeScreenCenter } from "@/config/theatreGeometry";
 import type { GridLayout } from "@/types";
 import type { AuditoriumSpec } from "@/engine/auditorium/schema";
 import { auditoriumFrame } from "@/engine/auditorium/renderGeometry";
@@ -109,6 +110,7 @@ export default function CameraRig() {
   const aerial = useRef({ ...AERIAL });
   const side = useRef({ ...SIDE });
   const fp = useRef({ yaw: 0, pitch: 0 });
+  const seatFov = useRef(SEAT_VIEW_FOV);
   const lookAt = useRef(new THREE.Vector3(0, 3, 0));
 
   const mode = useBookingStore((s) => s.cameraMode);
@@ -262,17 +264,39 @@ export default function CameraRig() {
     let lastY = 0;
 
     let travel = 0; // pointer travel since pointerdown (px)
+    const touches = new Map<number, {x:number;y:number}>();
+    let pinchDistance: number | null = null;
+    const distance = () => {
+      const points = Array.from(touches.values());
+      return points.length === 2 ? Math.hypot(points[0].x-points[1].x, points[0].y-points[1].y) : null;
+    };
 
     const down = (e: PointerEvent) => {
+      if (e.pointerType === "touch") {
+        touches.set(e.pointerId, {x:e.clientX,y:e.clientY});
+        if (touches.size >= 2) { dragging = false; pinchDistance = distance(); return; }
+      }
       dragging = true;
       travel = 0;
       lastX = e.clientX;
       lastY = e.clientY;
     };
-    const up = () => {
+    const up = (e: PointerEvent) => {
+      touches.delete(e.pointerId);
+      pinchDistance = null;
       dragging = false;
     };
     const move = (e: PointerEvent) => {
+      if (e.pointerType === "touch" && touches.has(e.pointerId)) {
+        touches.set(e.pointerId, {x:e.clientX,y:e.clientY});
+        if (touches.size >= 2) {
+          const next = distance();
+          if (next !== null && pinchDistance !== null && useBookingStore.getState().cameraMode === "firstPerson")
+            seatFov.current = clamp(seatFov.current - (next-pinchDistance)*0.08, 42, 62);
+          pinchDistance = next;
+          return;
+        }
+      }
       if (!dragging) return;
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
@@ -307,12 +331,19 @@ export default function CameraRig() {
       fp.current.yaw = reset.yaw;
       fp.current.pitch = reset.pitch;
     };
+    const wheel = (e: WheelEvent) => {
+      if (useBookingStore.getState().cameraMode !== "firstPerson") return;
+      e.preventDefault();
+      seatFov.current = clamp(seatFov.current + e.deltaY * 0.015, 42, 62);
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
     el.addEventListener("pointerdown", down);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
     window.addEventListener("pointermove", move);
     window.addEventListener("dblclick", dbl);
     return () => {
+      el.removeEventListener("wheel", wheel);
       el.removeEventListener("pointerdown", down);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
@@ -342,16 +373,21 @@ export default function CameraRig() {
     let targetFov = 45;
 
     if (m === "firstPerson" && seat) {
-      const eye = targetPos.current.set(seat.x, seat.y + eyeHeightAboveFloor(state.viewerProfile), seat.z);
+      const eye = viewerEyePosition(seat, state.viewerProfile);
       targetPos.current.set(eye.x, eye.y, eye.z);
-      // Aim at the screen as the user has it sized, not the native one.
-      const screen = screening.preset.screen;
-      const fwd = forward.current.set(-eye.x, screen.bottomElevation + screen.height / 2 - eye.y, screen.z - eye.z).normalize();
+      const center = activeScreenCenter(screening.layout, state.screenScale, screening.spec?.screen);
+      const fwd = forward.current.set(center.x-eye.x, center.y-eye.y, center.z-eye.z).normalize();
       fwd.applyEuler(gazeEuler.current.set(fp.current.pitch, fp.current.yaw, 0, "YXZ"));
       targetLook.current.copy(targetPos.current).add(fwd);
       // A natural seated lens (~52°), not the wide establishing lens: the
       // screen should read at a human scale from the chair.
-      targetFov = SEAT_VIEW_FOV;
+      targetFov = seatFov.current;
+    } else if (m === "center") {
+      const row = screening.layout.slots.filter(slot => slot.entry.kind === "row").reduce((best,slot) => !best || Math.abs(slot.z-f.look.z)<Math.abs(best.z-f.look.z) ? slot : best, null as typeof screening.layout.slots[number] | null);
+      const center = activeScreenCenter(screening.layout, state.screenScale, screening.spec?.screen);
+      targetPos.current.set(0, (row?.y ?? 0) + state.viewerProfile.seatedEyeHeightM, row?.z ?? f.look.z);
+      targetLook.current.set(center.x, center.y, center.z);
+      targetFov = 55;
     } else if (m === "side") {
       targetPos.current.set(
         f.look.x +

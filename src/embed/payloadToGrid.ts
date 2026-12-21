@@ -61,7 +61,7 @@ function geometryFor(payload: EmbedLayoutPayload) {
   const riserHeight = payload.rows.length > 11 ? 0.3 : 0.26;
 
   return {
-    gridCols: Math.min(Math.max(maxCols, 1), 80),
+    gridCols: Math.min(Math.max(maxCols, 1), 160),
     seatPitch,
     rowSpacing,
     aisleRowDepth: 1.25,
@@ -129,9 +129,10 @@ function printedNumber(colIndex: number, seatLabel: string): number {
 export interface ConvertedLayout {
   grid: AuditoriumGrid;
   /** Per-seat payload details the grid cannot carry (domKey, printed label). */
-  extras: Map<string, { domKey: string; label: string }>;
+  extras: Map<string, { domKey: string; label: string; sourceId: string }>;
   /** Seats the payload reported as booked or selected, keyed by seat id. */
   statuses: Map<string, SeatStatus>;
+  sourceToGrid: Map<string, string>;
 }
 
 export function payloadToGrid(payload: EmbedLayoutPayload): ConvertedLayout {
@@ -140,6 +141,7 @@ export function payloadToGrid(payload: EmbedLayoutPayload): ConvertedLayout {
   const geo = geometryFor(payload);
   const extras: ConvertedLayout["extras"] = new Map();
   const statuses: ConvertedLayout["statuses"] = new Map();
+  const sourceToGrid = new Map<string, string>();
 
   // Physical order is front to back; author back to front like a printed map.
   const ordered = [...payload.rows].sort((a, b) => b.rowIndex - a.rowIndex);
@@ -157,6 +159,8 @@ export function payloadToGrid(payload: EmbedLayoutPayload): ConvertedLayout {
     const tier =
       tierByName.get(tierLabel) ?? tierByName.get(tiers[0]?.label ?? "") ?? tiers[0];
 
+    const labelCounts = new Map<string, number>();
+    for (const seat of row.seats) labelCounts.set(seat.label,(labelCounts.get(seat.label) ?? 0)+1);
     for (const seat of row.seats) {
       const col = Math.max(0, Math.min(width - 1, seat.colIndex));
       // `seat.id` is built from the printed label by the parser, so it is the
@@ -168,16 +172,11 @@ export function payloadToGrid(payload: EmbedLayoutPayload): ConvertedLayout {
         label,
         tier: tier?.id ?? "tier-standard",
       };
-      const gridId = seat.id || `${row.rowLabel}-${label}`;
-      for (const key of new Set([gridId, seat.id])) {
-        if (!key) continue;
-        extras.set(key, { domKey: seat.domKey, label: seat.label });
-        /* Normalise: a scraped map has no concept of our transient "locked".
-           `selected` is the page's own intent, not inventory, so it becomes an
-           available seat that the store then selects. Leaving the raw value
-           here would hand a value the grid does not know to the renderer. */
-        statuses.set(key, initialStatus(seat.status));
-      }
+      // buildGridLayout disambiguates repeated printed labels by physical column.
+      const gridId = `${row.rowLabel}-${label}${(labelCounts.get(label) ?? 0)>1 ? `c${col+1}` : ''}`;
+      extras.set(gridId, { domKey: seat.domKey, label: seat.label, sourceId: seat.id });
+      statuses.set(gridId, initialStatus(seat.status));
+      sourceToGrid.set(seat.id, gridId);
     }
 
     const gridRow: GridSeatRow = {
@@ -232,7 +231,7 @@ export function payloadToGrid(payload: EmbedLayoutPayload): ConvertedLayout {
     sideMargin: geo.sideMargin,
   };
 
-  return { grid, extras, statuses };
+  return { grid, extras, statuses, sourceToGrid };
 }
 
 /* ------------------------------------------------------------------ */

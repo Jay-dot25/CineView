@@ -2,7 +2,6 @@
 
 import dynamic from "next/dynamic";
 import { useEffect } from "react";
-import HUD from "@/components/HUD";
 import ViewerShell, { CloseButton } from "@/components/viewer/ViewerShell";
 import { useBookingStore } from "@/store/useBookingStore";
 import { Canvas3DSkeleton } from "@/components/ui/skeletons";
@@ -67,7 +66,6 @@ export default function View3DOverlay({
         <div className="absolute inset-0">
           <SceneCanvas />
         </div>
-        <HUD />
       </ViewerShell>
     </div>
   );

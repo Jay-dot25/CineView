@@ -1,5 +1,6 @@
 "use client";
 
+import { isLookDrag } from "@/utils/seatLook";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { ThreeEvent } from "@react-three/fiber";
@@ -451,6 +452,7 @@ function ChairSet({ seats, category, acousticColors }: ChairSetProps) {
   const toggleSeat = useBookingStore((s) => s.toggleSeat);
   const setHovered = useBookingStore((s) => s.setHovered);
   const hoveredId = useBookingStore((s) => s.hoveredSeatId);
+  const seatedId = useBookingStore((s) => s.cameraMode === "firstPerson" ? s.focusedSeatId : null);
 
   // Place every part instance at its seat (plus a whisper of per-seat jitter so
   // a row never looks machine-perfect), then lift the hovered chair slightly.
@@ -466,13 +468,19 @@ function ChairSet({ seats, category, acousticColors }: ChairSetProps) {
       dummy.scale.set(lift, lift, lift);
       dummy.updateMatrix();
       parts.forEach((p) => {
-        refs.current[p.name]?.setMatrixAt(i, dummy.matrix);
+        if (s.id === seatedId && p.name === "backrest") {
+          dummy.scale.set(0, 0, 0);
+          dummy.updateMatrix();
+          refs.current[p.name]?.setMatrixAt(i, dummy.matrix);
+          dummy.scale.set(lift, lift, lift);
+          dummy.updateMatrix();
+        } else refs.current[p.name]?.setMatrixAt(i, dummy.matrix);
       });
     });
     Object.values(refs.current).forEach((m) => {
       if (m) m.instanceMatrix.needsUpdate = true;
     });
-  }, [seats, parts, hoveredId]);
+  }, [seats, parts, hoveredId, seatedId]);
 
   useLayoutEffect(()=>{
     const color=new THREE.Color();
@@ -488,7 +496,7 @@ function ChairSet({ seats, category, acousticColors }: ChairSetProps) {
 
   const onClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
-    if (e.instanceId == null) return;
+    if (e.instanceId == null || isLookDrag(e.delta)) return;
     const s = seats[e.instanceId];
     if (s) toggleSeat(s.id);
   };
@@ -1063,7 +1071,7 @@ export default function Seats3D() {
           />
         )
       )}
-      {seats.filter(s=>s.accessibility==='wheelchair' || s.accessibility==='companion').map(s=><group key={`access-${s.id}`} position={[s.x,s.y+0.03,s.z]} onClick={e=>{e.stopPropagation();toggleSeat(s.id);}}>
+      {seats.filter(s=>s.accessibility==='wheelchair' || s.accessibility==='companion').map(s=><group key={`access-${s.id}`} position={[s.x,s.y+0.03,s.z]} onClick={e=>{e.stopPropagation();if(!isLookDrag(e.delta))toggleSeat(s.id);}}>
         <mesh rotation={[-Math.PI/2,0,0]}><ringGeometry args={[s.accessibility==='wheelchair'?0.35:0.22,s.accessibility==='wheelchair'?0.42:0.27,24]}/><meshBasicMaterial color={s.accessibility==='wheelchair'?'#5db9f4':'#ead17a'} side={THREE.DoubleSide}/></mesh>
         {s.accessibility==='wheelchair' && <mesh position={[0,0.22,0]} rotation={[0,0,Math.PI/2]}><torusGeometry args={[0.19,0.025,8,24]}/><meshBasicMaterial color="#b9e6ff"/></mesh>}
       </group>)}

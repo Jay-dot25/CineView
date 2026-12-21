@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { embedAncestors } from "@/lib/securityPolicy.mjs";
 import EmbedApp from "@/components/embed/EmbedApp";
 
 /**
@@ -14,6 +15,9 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
+export const dynamic = "force-dynamic";
+
 export default function EmbedPage() {
-  return <EmbedApp />;
+  const origins = embedAncestors(process.env.EMBED_ALLOWED_ORIGINS).split(" ").filter(origin => origin !== "'self'");
+  return <EmbedApp allowedOrigins={origins} />;
 }

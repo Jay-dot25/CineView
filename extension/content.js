@@ -235,6 +235,8 @@
 
   var state = {
     viewerUrl: DEFAULT_VIEWER,
+    viewerOrigin: null,
+    frameUrl: null,
     iframe: null,
     host: null,
     ready: false,
@@ -243,6 +245,7 @@
     parsed: null,
     /** Canvas seat id to click action, from the BookMyShow parser. */
     seatActions: null,
+    liveSeats: null,
     parsing: false,
     lastPath: "",
     /** Set while the user has explicitly asked for the overlay. */
@@ -359,7 +362,7 @@
       '<path d="M12 3 3.5 7.6v8.8L12 21l8.5-4.6V7.6L12 3Z"/>' +
       '<path d="M3.5 7.6 12 12.2l8.5-4.6M12 12.2V21"/>' +
       "</svg></span>" +
-      '<span class="cineview-fab-text">View in 3D</span>';
+      '<span class="cineview-fab-text">View Screen in 3D</span>';
 
     btn.addEventListener("click", function (ev) {
       ev.preventDefault();
@@ -367,7 +370,9 @@
       openOverlay();
     });
 
-    document.body.appendChild(btn);
+    var header = document.querySelector('[data-testid="seat-layout-header"], .seat-layout-header, .seat-map-header');
+    if (header) { btn.classList.add("cineview-inline"); header.appendChild(btn); }
+    else document.body.appendChild(btn);
     return btn;
   }
 
@@ -527,8 +532,9 @@
     var timer = null;
     var lastRun = 0;
     var COOLDOWN_MS = 600;
-    state.observer = new MutationObserver(function () {
+    state.observer = new MutationObserver(function (records) {
       if (!onSeatRoute()) return;
+      if (!records.some(function (record) { return !(state.host && state.host.contains(record.target)) && !(record.target.id === BUTTON_ID); })) return;
       if (timer) clearTimeout(timer);
       var wait = Math.max(300, COOLDOWN_MS - (Date.now() - lastRun));
       timer = setTimeout(function () {
@@ -537,9 +543,10 @@
         // Invalidate and re-evaluate; never open anything.
         state.parsed = null;
         sync();
+        if (state.open && state.ready) runScan(true);
       }, wait);
     });
-    state.observer.observe(document.body, { childList: true, subtree: true });
+    state.observer.observe(document.body, { childList: true, subtree: true, attributes:true, attributeFilter:["class","aria-pressed","aria-selected","aria-disabled","disabled","data-status"] });
   }
 
   /* ------------------------------------------------------------------ */
@@ -672,6 +679,7 @@
   function deliver(live, isRescan) {
     if (!live) return;
     state.parsed = live;
+    state.liveSeats = live.payload ? live.payload.rows.flatMap(function(row){return row.seats;}) : [];
     state.seatActions = live.seatActions || state.seatActions;
     var summary = live.summary || {};
     setStatus(
@@ -687,80 +695,12 @@
     }
   }
 
-  /**
-   * Send one parse to the viewer, using the saved layout when there is one.
-   *
-   * The cache is keyed by theatre and screen, so two showtimes in the same room
-   * share an entry: the geometry cannot differ, only the occupancy can. On a hit
-   * the viewer gets cached structure with live statuses merged in and shows a
-   * "Saved layout" badge.
-   */
+  /** Always send the current page snapshot; never persist theater geometry. */
   function sendWithCache(live, rescan) {
-    var payload = live && live.payload;
-    if (!payload) return;
-    var cache = window.__CineViewCache;
-    var fresh = {
-      type: "CINEVIEW_LOAD_LAYOUT",
-      payload: payload,
-      summary: live.summary,
-      layoutSource: "live",
-      // Canvas seats have no element to click, so the viewer needs to know how
-      // to reach each one. Only the BMS parser produces this.
-      seatActions: live.seatActions || null,
-      site: (payload && payload.site) || currentSite(),
-    };
-    if (rescan) fresh.rescan = true;
-
-    if (!cache) {
-      sendLayout(fresh);
-      return;
-    }
-
-    /* The key is site + venue + screen. On BookMyShow the venue is the code in
-       the URL (`CCTL`, `CPVJ`), because two venues in one city print the same
-       screen name and keying on the name alone served Cinepolis a saved Capital
-       Cinemas room. A room whose key cannot be built is parsed fresh and not
-       saved: a shared entry is worse than no entry. */
-    var site = (payload && payload.site) || currentSite();
-    var keyFields = {
-      site: site,
-      theatreName: payload.theatreName || "",
-      screenName: payload.screenKey || payload.screenLabel || payload.screenName || "",
-      sourceUrl: payload.sourceUrl || location.href,
-    };
-
-    cache.load(keyFields, live.fingerprint, function (hit) {
-      /* A hit also has to describe the room we just measured. Rows and seats
-         are the two numbers that cannot disagree, so a cached entry with a
-         different shape is stale and is replaced, never merged. */
-      var usable = hit && hit.hit && !rescan && cache.matchesLive(hit.structure, live);
-      if (usable) {
-        var merged = cache.merge(hit.structure, live);
-        if (merged) {
-          sendLayout({
-            type: "CINEVIEW_LOAD_LAYOUT",
-            payload: merged,
-            summary: live.summary,
-            layoutSource: "cached",
-            savedAt: hit.record.savedAt,
-            seatActions: live.seatActions || null,
-            site: site,
-          });
-          return;
-        }
-      }
-      // Miss, stale shape or forced re-scan: persist what we just measured.
-      cache.save({
-        theatreName: keyFields.theatreName,
-        screenName: keyFields.screenName,
-        site: site,
-        sourceUrl: keyFields.sourceUrl,
-        showTime: (payload && payload.showTime) || "",
-        payload: payload,
-        fingerprint: live.fingerprint,
-      });
-      sendLayout(fresh);
-    });
+    if (!live || !live.payload) return;
+    sendLayout({type:"CINEVIEW_LOAD_LAYOUT",payload:live.payload,summary:live.summary,
+      layoutSource:"live",seatActions:live.seatActions || null,
+      site:live.payload.site || currentSite(),rescan:!!rescan});
   }
 
   /* ------------------------------------------------------------------ */
@@ -869,7 +809,17 @@
 
     // Start loading the viewer only now that the chrome is in the document, so
     // a slow navigation never holds up the visible overlay.
-    iframe.src = state.viewerUrl;
+    try {
+      var frameUrl = new URL(state.viewerUrl);
+      var loopback = ["localhost", "127.0.0.1", "[::1]"].indexOf(frameUrl.hostname) !== -1;
+      if (frameUrl.username || frameUrl.password || (frameUrl.protocol !== "https:" && !(frameUrl.protocol === "http:" && loopback))) throw new Error("Viewer must use HTTPS or loopback HTTP");
+      frameUrl.searchParams.set("parentOrigin", location.origin);
+      state.viewerOrigin = frameUrl.origin;
+      state.frameUrl = frameUrl.href;
+      iframe.src = state.frameUrl;
+    } catch (e) {
+      showError({title:"Invalid viewer URL",detail:"Use HTTPS, or HTTP on localhost."});
+    }
   }
 
   function setStatus(kind, text) {
@@ -938,7 +888,7 @@
         // The viewer itself never came up: reload the frame before retrying.
         state.frameLoaded = false;
         state.ready = false;
-        state.iframe.src = state.viewerUrl;
+        state.iframe.src = state.frameUrl;
       }
       beginOverlay();
       runScan(true);
@@ -1083,9 +1033,9 @@
 
   /** Post any message to the viewer frame. */
   function sendRaw(bundle) {
-    if (!state.iframe || !state.iframe.contentWindow) return false;
+    if (!state.iframe || !state.iframe.contentWindow || !state.viewerOrigin) return false;
     try {
-      state.iframe.contentWindow.postMessage(bundle, "*");
+      state.iframe.contentWindow.postMessage(bundle, state.viewerOrigin);
       return true;
     } catch (e) {
       return false;
@@ -1100,7 +1050,7 @@
     var data = event.data;
     if (!data || typeof data !== "object") return;
     // Only trust our own iframe.
-    if (!state.iframe || event.source !== state.iframe.contentWindow) return;
+    if (!state.open || !state.iframe || event.source !== state.iframe.contentWindow || event.origin !== state.viewerOrigin) return;
 
     if (data.type === "CINEVIEW_EMBED_READY") {
       state.ready = true;
@@ -1139,10 +1089,19 @@
       return;
     }
 
-    if (data.type === "CINEVIEW_TOGGLE_SEAT_APPLY") {
-      applyToggle(data);
+    if (data.type === "CINEVIEW_ERROR") {
+      clearViewerTimers();
+      showError({title:"Unable to display this map",detail:String(data.error || "The layout was rejected.")});
       return;
     }
+
+    if (data.type === "CINEVIEW_TOGGLE_SEAT" || data.type === "CINEVIEW_TOGGLE_SEAT_APPLY") {
+      var seat = state.liveSeats && state.liveSeats.find(function (s) { return s.id === data.seatId && s.domKey === data.domKey; });
+      if (seat && seat.status !== "booked" && typeof data.selected === "boolean" && (seat.status === "selected") !== data.selected) applyToggle(data);
+      return;
+    }
+
+    if (data.type === "CINEVIEW_APPLY") { closeOverlay(); return; }
 
     if (data.type === "CINEVIEW_RESCAN") {
       // The user asked for a fresh parse. Force a new one and re-send it as a
@@ -1314,6 +1273,7 @@
     var payload = fresh && fresh.payload;
     if (!payload) return null;
     state.parsed = fresh;
+    state.liveSeats = payload.rows.flatMap(function(row){return row.seats;});
     state.seatActions = fresh.seatActions || state.seatActions;
     return {
       type: "CINEVIEW_LOAD_LAYOUT",
@@ -1464,6 +1424,7 @@
     requestCanvasCapture: requestCanvasCapture,
     applyToggle: applyToggle,
     mergeStatuses: mergeStatuses,
+    onViewerMessage: onViewerMessage,
     runScan: runScan,
     openOverlay: openOverlay,
     showError: showError,

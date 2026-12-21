@@ -5,7 +5,10 @@ import type { CameraMode } from '@/types';
 export default function SpecEnvironment({spec,mode}:{spec:AuditoriumSpec;mode:CameraMode}) {
   const r=spec.room, center=r.frontZ+r.depth/2;
   return <group key={spec.id}>
-    <ambientLight intensity={0.35}/><pointLight position={[0,r.ceilingHeight*0.8,center]} intensity={120} distance={r.depth*1.5} color="#f8e0bf" />
+    <ambientLight intensity={0.4} color="#bfcde0"/><hemisphereLight intensity={0.3} color="#c8d8ef" groundColor="#3e2c24"/>
+    <pointLight position={[0,spec.screen.bottomElevation+spec.screen.height/2,spec.screen.z+2]} intensity={35} distance={Math.max(12,r.depth)} color="#b6d9ff"/>
+    {[-1,1].map(side=><pointLight key={`wash-${side}`} position={[side*(r.width/2-0.6),r.ceilingHeight*0.55,center]} intensity={18} distance={r.depth*0.8} color="#e8b98c"/>)}
+    <pointLight position={[0,r.ceilingHeight*0.8,center]} intensity={120} distance={r.depth*1.5} color="#f8e0bf" />
     <mesh position={[0,-0.1,center]} receiveShadow><boxGeometry args={[r.width,0.2,r.depth]}/><meshStandardMaterial color="#15171d" roughness={1}/></mesh>
     {mode!=='aerial' && <mesh position={[0,r.ceilingHeight,center]}><boxGeometry args={[r.width,0.15,r.depth]}/><meshStandardMaterial color="#1a1d25"/></mesh>}
     {[-1,1].filter(side=>mode!=='side'||side!==1).map(side=><mesh key={side} position={[side*r.width/2,r.ceilingHeight/2,center]}><boxGeometry args={[0.15,r.ceilingHeight,r.depth]}/><meshStandardMaterial color="#22232c"/></mesh>)}

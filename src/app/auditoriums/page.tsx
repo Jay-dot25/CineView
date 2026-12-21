@@ -3,7 +3,6 @@ import dynamic from 'next/dynamic';
 import { useEffect, useState } from 'react';
 import Navbar from '@/components/site/Navbar';
 import ViewerShell from '@/components/viewer/ViewerShell';
-import HUD from '@/components/HUD';
 import BookingModal from '@/components/BookingModal';
 import { useBookingStore } from '@/store/useBookingStore';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -22,7 +21,7 @@ export default function AuditoriumsPage() {
   useEffect(()=>{if(user && active?.spec) void loadReservations().catch(()=>{});},[user,active?.showtime.id,active?.spec,loadReservations]);
   const switchHall=(id:string)=>{const spec=specs.find(s=>s.id===id);if(spec && spec.id!==active?.showtime.id) load(screeningFromSpec(spec));};
   return <main className="flex h-screen min-h-0 flex-col bg-ink-950"><Navbar />
-    {error ? <p role="alert" className="p-4 text-paper-50">{error}</p> : !active?.spec ? <p className="p-4 text-paper-50">Loading illustrative auditoriums…</p> : <div className="min-h-0 flex-1"><ViewerShell title="Auditorium demos" subtitle={`Illustrative only · ${sync}`} layout={active.layout} spec={active.spec} selectedIds={selected} onToggleSeat={toggle} onHoverSeat={hover} screenLabel={active.spec.screen.kind==='curved'?'Curved screen':'Screen this way'} actions={<><label className="sr-only" htmlFor="auditorium">Auditorium</label><select id="auditorium" value={active.showtime.id} disabled={!['idle','confirmed'].includes(phase)} onChange={e=>switchHall(e.target.value)} className="max-w-[165px] rounded border border-ink-600 bg-ink-900 px-1 py-2 text-xs text-paper-50">{specs.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select>{locks.length>0 && phase==='idle' && <button onClick={resume} className="border border-ink-600 px-2 py-1 text-xs">Resume hold</button>}</>}><div className="absolute inset-0"><SceneCanvas /></div><HUD /></ViewerShell></div>}
+    {error ? <p role="alert" className="p-4 text-paper-50">{error}</p> : !active?.spec ? <p className="p-4 text-paper-50">Loading illustrative auditoriums…</p> : <div className="min-h-0 flex-1"><ViewerShell title="Auditorium demos" subtitle={`Illustrative only · ${sync}`} layout={active.layout} spec={active.spec} selectedIds={selected} onToggleSeat={toggle} onHoverSeat={hover} screenLabel={active.spec.screen.kind==='curved'?'Curved screen':'Screen this way'} actions={<><label className="sr-only" htmlFor="auditorium">Auditorium</label><select id="auditorium" value={active.showtime.id} disabled={!['idle','confirmed'].includes(phase)} onChange={e=>switchHall(e.target.value)} className="max-w-[165px] rounded border border-ink-600 bg-ink-900 px-1 py-2 text-xs text-paper-50">{specs.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select>{locks.length>0 && phase==='idle' && <button onClick={resume} className="border border-ink-600 px-2 py-1 text-xs">Resume hold</button>}</>}><div className="absolute inset-0"><SceneCanvas /></div></ViewerShell></div>}
     <BookingModal />
   </main>;
 }

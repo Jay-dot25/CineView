@@ -136,13 +136,13 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
       {/* House lights are *down*: near-black, dark-blue tinted, and never
           above 0.06. The screen is the light in this room. */}
       <ambientLight
-        intensity={surveyMode ? 0.06 : 0.04}
-        color={surveyMode ? "#0e1522" : "#0a101a"}
+        intensity={surveyMode ? 0.24 : 0.19}
+        color="#9cabbf"
       />
       <hemisphereLight
-        intensity={surveyMode ? 0.06 : 0.04}
-        color="#121a2a"
-        groundColor="#07080b"
+        intensity={surveyMode ? 0.28 : 0.22}
+        color="#aab9cc"
+        groundColor="#30241f"
       />
 
       {/* Warm architectural fill. Two broad, low-intensity sources over the

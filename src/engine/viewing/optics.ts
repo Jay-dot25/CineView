@@ -4,7 +4,7 @@ import type { Seat, SeatStatus } from '../../types';
 export type ValueKind = 'calculated' | 'approximation';
 export interface Metric {value:number;unit:'m'|'ratio'|'deg'|'percent';valueKind:ValueKind}
 export interface ViewerProfile {id:string;name:string;seatedEyeHeightM:number}
-/** Eye height is above the assumed 0.43 m cushion, not above the floor. */
+/** Seated eye height is measured from the row floor, including the chair. */
 export const VIEWER_PROFILES:Record<'child'|'shortAdult'|'averageAdult'|'tallAdult',ViewerProfile>={
   child:{id:'child',name:'Child',seatedEyeHeightM:0.82},shortAdult:{id:'shortAdult',name:'Short Adult',seatedEyeHeightM:1.02},averageAdult:{id:'averageAdult',name:'Average Adult',seatedEyeHeightM:1.15},tallAdult:{id:'tallAdult',name:'Tall Adult',seatedEyeHeightM:1.28},
 };
@@ -18,11 +18,11 @@ export interface OpticalMetrics {
 }
 export interface OpticalResult {seatId:string;viewer:ViewerProfile;eye:{x:number;y:number;z:number};metrics:OpticalMetrics;obstructions:ObstructionCause[];samples:{visible:number;total:number};warnings:string[]}
 type Point={x:number;y:number;z:number};
-const DEG=180/Math.PI, CUSHION=0.43, HEAD_RADIUS=0.12, HEAD_EYE_HEIGHT=1.15;
+const DEG=180/Math.PI, HEAD_RADIUS=0.12, HEAD_EYE_HEIGHT=1.15;
 /** Shared floor-to-eye offset; usable in a render loop without allocation. */
 export function eyeHeightAboveFloor(viewer:ViewerProfile):number {
  if(!Number.isFinite(viewer.seatedEyeHeightM) || viewer.seatedEyeHeightM<=0 || viewer.seatedEyeHeightM>2) throw new Error('Invalid viewer eye height');
- return CUSHION+viewer.seatedEyeHeightM;
+ return viewer.seatedEyeHeightM;
 }
 export function viewerEyePosition(seat:Pick<OpticalSeat,'x'|'y'|'z'>,viewer:ViewerProfile):Point {return {x:seat.x,y:seat.y+eyeHeightAboveFloor(viewer),z:seat.z};}
 const metric=(value:number,unit:Metric['unit'],valueKind:ValueKind='calculated'):Metric=>({value,unit,valueKind});
@@ -68,7 +68,7 @@ export function calculateOptics(context:OpticalContext,seat:OpticalSeat):Optical
  if(norm(delta(eye,top))<1e-9 || norm(delta(eye,bottom))<1e-9 || edges.some(edge=>norm(edge)<1e-9)) throw new Error('Eye coincides with a screen reference point');
  const tilt=(p:Point)=>Math.atan2(p.y-eye.y,Math.hypot(p.x-eye.x,p.z-eye.z))*DEG;
  if(context.occupantHeadTopM && Object.values(context.occupantHeadTopM).some(h=>!Number.isFinite(h)||h<=HEAD_RADIUS*2||h>3)) throw new Error('Invalid occupant head-top height');
- const headTop=(id:string)=>context.occupantHeadTopM?.[id]??(CUSHION+HEAD_EYE_HEIGHT+HEAD_RADIUS);
+ const headTop=(id:string)=>context.occupantHeadTopM?.[id]??(HEAD_EYE_HEIGHT+HEAD_RADIUS);
  const headSeats=context.seats.filter(x=>x.id!==seat.id && occupancy[x.id]==='booked');
  // Any intersecting head sphere must overlap the entire screen/eye Z envelope.
  const edgeZ=screenPoint(s,s.width/2,cy).z, minRayZ=Math.min(eye.z,s.z,edgeZ)-HEAD_RADIUS,maxRayZ=Math.max(eye.z,s.z,edgeZ)+HEAD_RADIUS;

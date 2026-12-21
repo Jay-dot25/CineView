@@ -414,6 +414,20 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   }
 
   /* ---------------------------------------------------------------- */
+  console.log("\nviewer messaging requires the expected origin and frame");
+  {
+    const win = await makePage("https://in.bookmyshow.com/movies/seat-layout/123");
+    const content = win.__CineViewContent;
+    const frame = win.document.createElement("iframe"); win.document.body.appendChild(frame);
+    content.state.open = true; content.state.iframe = frame; content.state.viewerOrigin = "http://localhost:3000"; content.state.ready = false;
+    content.onViewerMessage({source:frame.contentWindow,origin:"https://evil.example",data:{type:"CINEVIEW_ACK"}});
+    check("foreign origin is ignored", content.state.ready === false);
+    content.onViewerMessage({source:win,origin:"http://localhost:3000",data:{type:"CINEVIEW_ACK"}});
+    check("foreign window is ignored", content.state.ready === false);
+    content.onViewerMessage({source:frame.contentWindow,origin:"http://localhost:3000",data:{type:"CINEVIEW_ACK"}});
+    check("expected frame and origin are accepted", content.state.ready === true);
+  }
+
   console.log("\nkonva click-back: the content script asks the main world by seat id");
   {
     const contentSrc = fs.readFileSync(path.join(__dirname, "..", "..", "extension/content.js"), "utf8");
@@ -480,7 +494,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     check("the hook matches every bookmyshow page, not only seat layouts",
       !!hookScript && (hookScript.matches || []).some((m) => /bookmyshow\.com\/\*/.test(m)),
       hookScript && hookScript.matches);
-    check("the manifest version moved with the fix", manifest.version === "1.7.0", manifest.version);
+    check("the manifest version moved with the fix", manifest.version === "2.0.0", manifest.version);
 
     /* The parse body must declare every variable it assigns. `rows` was
        assigned without a declaration, which is a ReferenceError under strict

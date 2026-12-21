@@ -1,6 +1,7 @@
 "use client";
 
 import { Component, useCallback, useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useLowGraphics, shouldMountWebGL } from "@/hooks/useGraphicsMode";
 import SeatMatrix, { ScreenBar } from "@/components/booking/SeatMatrix";
 import { Canvas, useThree } from "@react-three/fiber";
@@ -122,6 +123,8 @@ export default function SceneCanvas() {
 
 function Scene({ onContextLost }: { onContextLost: () => void }) {
   const [model, setModel] = useState<ModelState | null>(null);
+  const [importTarget, setImportTarget] = useState<HTMLElement | null>(null);
+  useEffect(()=>{setImportTarget(document.getElementById("viewer-model-controls"));},[]);
   const layout = useBookingStore(s=>s.screening?.layout);
   const showtimeId = useBookingStore(s=>s.showtimeId);
   useEffect(()=>{setModel(null);},[showtimeId]);
@@ -155,7 +158,7 @@ function Scene({ onContextLost }: { onContextLost: () => void }) {
         <CameraRig />
         <TouchGuard onContextLost={onContextLost} />
       </Canvas>
-      <ImportModelPanel showtimeId={showtimeId} model={model} setModel={setModel} room={{width:layout?.width ?? 20,depth:layout?.depth ?? 30,height:layout?.ceilingHeight ?? 12}} />
+      {importTarget && createPortal(<ImportModelPanel showtimeId={showtimeId} model={model} setModel={setModel} room={{width:layout?.width ?? 20,depth:layout?.depth ?? 30,height:layout?.ceilingHeight ?? 12}} />, importTarget)}
     </div>
   );
 }

@@ -950,6 +950,7 @@ console.log("\ntoggle: the mapper's click target, then the room is re-read");
   const frame = win.document.createElement("iframe");
   win.document.body.appendChild(frame);
   C.state.iframe = frame;
+  C.state.viewerOrigin = win.location.origin;
   const sent = [];
   frame.contentWindow.addEventListener("message", (e) => {
     if (e.data && e.data.type) sent.push(e.data);

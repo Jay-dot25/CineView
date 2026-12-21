@@ -6,7 +6,7 @@ import { scoreSeat } from '@/utils/seatScoring';
 const W=12, distance=W/(2*Math.tan(20*Math.PI/180));
 function fixture() {
  const spec=structuredClone(AUDITORIUM_PRESETS['curved-dolby']);
- spec.screen={kind:'flat',width:W,height:5,bottomElevation:1.58-2.5,z:0};spec.obstacles=[];spec.zones=[{id:'main',kind:'main',deckElevation:0,deckDepth:30}];
+ spec.screen={kind:'flat',width:W,height:5,bottomElevation:1.15-2.5,z:0};spec.obstacles=[];spec.zones=[{id:'main',kind:'main',deckElevation:0,deckDepth:30}];
  const seat={id:'target',x:0,y:0,z:distance,yaw:0};
  const context:OpticalContext={spec,seats:[seat],occupancy:{}};
  return {spec,seat,context};

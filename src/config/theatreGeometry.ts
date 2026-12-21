@@ -780,3 +780,10 @@ export function seatsByRow(layout: GridLayout): Map<string, Seat[]> {
   }
   return map;
 }
+
+/** Center of the rendered screen, including the active size multiplier. */
+export function activeScreenCenter(layout: GridLayout, scale: number, spec?: {width:number;height:number;bottomElevation:number;z:number}) {
+  if (!spec) return scaledScreen(layout, scale).center;
+  const width = Math.min(spec.width * scale, layout.width - 0.6);
+  return { x: 0, y: spec.bottomElevation + width * spec.height / spec.width / 2, z: spec.z };
+}

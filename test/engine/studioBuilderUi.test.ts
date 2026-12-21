@@ -33,8 +33,13 @@ describe('Viewer graphics control',()=>{
  it('keeps the 2D toggle in an in-flow toolbar outside the viewport',async()=>{
   const root=createRoot(container);
   await act(async()=>{root.render(createElement(ViewerShell,{title:'Test',layout:null,selectedIds:[],onToggleSeat:()=>{},screenLabel:'Screen',children:createElement('div',{'data-testid':'viewport'})}));});
-  const toggle=container.querySelector('button[aria-pressed]') as HTMLButtonElement,toolbar=toggle.parentElement!,viewport=container.querySelector('[data-testid="viewport"]')!;
+  const toggle=[...container.querySelectorAll('button')].find(button=>/2D Only|Enable 3D/.test(button.textContent??''))!,toolbar=toggle.closest('header')!,viewport=container.querySelector('[data-testid="viewport"]')!;
   expect(toggle.textContent).toMatch(/2D Only|Enable 3D/);expect(toolbar.className).toContain('shrink-0');expect(toggle.className).not.toContain('absolute');expect(toolbar.contains(viewport)).toBe(false);expect(toolbar.compareDocumentPosition(viewport)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const dock=container.querySelector('[aria-label="Selected seats"]')!;
+  expect(dock.className).toContain('shrink-0');expect(dock.className).not.toContain('absolute');expect(viewport.compareDocumentPosition(dock)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await act(async()=>{button('Details & tools').click();});
+  expect(button('Details & tools').getAttribute('aria-expanded')).toBe('true');
+  expect(container.querySelector('[aria-label="Seat details and tools"]')?.className).toContain('flex');
   await act(async()=>{root.unmount();});
  });
 });
