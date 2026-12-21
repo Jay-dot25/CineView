@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { useLowGraphics, setLowGraphics } from "@/hooks/useGraphicsMode";
 import { useBookingStore } from "@/store/useBookingStore";
 import { acousticView } from "@/engine/intelligence/viewModels";
 import ExperienceIntelligence from "@/components/viewer/ExperienceIntelligence";
@@ -76,6 +77,7 @@ export default function ViewerShell({
   screenLabel,
   children,
 }: Props) {
+  const lowGraphics=useLowGraphics();
   const groupPreviewIds=useBookingStore(s=>s.groupPreviewIds);
   const activeOverlay=useBookingStore(s=>s.activeOverlay);
   const viewerProfile=useBookingStore(s=>s.viewerProfile);
@@ -180,6 +182,11 @@ export default function ViewerShell({
         </div>
         <div className="flex shrink-0 items-center gap-1.5">{actions}</div>
       </header>
+
+      {/* Dedicated in-flow toolbar: never overlays the canvas or booking HUD. */}
+      <div className="flex shrink-0 justify-end border-b border-ink-700 bg-ink-900 px-3 py-1">
+        <button type="button" aria-pressed={lowGraphics} onClick={()=>setLowGraphics(!lowGraphics)} className="rounded border border-slate-500 bg-slate-900 px-3 py-1.5 text-xs text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400">{lowGraphics?'Enable 3D':'2D Only / Low-Graphics Mode'}</button>
+      </div>
 
       {/* -------------------------------- body -------------------------------- */}
       <div ref={rowRef} className="relative flex min-h-0 flex-1">

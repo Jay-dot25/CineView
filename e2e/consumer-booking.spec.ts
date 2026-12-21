@@ -17,7 +17,12 @@ test('hall exploration, isolated group preview and sandbox booking lifecycle',as
  await page.getByRole('button',{name:'Find group'}).click();
  await expect(page.getByRole('button',{name:'Select These Seats'})).toBeEnabled();
  await page.getByRole('button',{name:'Select These Seats'}).click();
- await page.getByRole('button',{name:'Proceed',exact:true}).filter({visible:true}).first().click();
+ const proceed=page.getByRole('button',{name:'Proceed',exact:true}).filter({visible:true}).first();
+ const toggle=page.getByRole('button',{name:'Enable 3D'});
+ const toggleBox=await toggle.boundingBox(),proceedBox=await proceed.boundingBox();
+ expect(toggleBox).not.toBeNull();expect(proceedBox).not.toBeNull();
+ expect(toggleBox!.y+toggleBox!.height).toBeLessThanOrEqual(proceedBox!.y);
+ await proceed.click();
  const dialog=page.getByRole('dialog',{name:'Confirm booking'});await expect(dialog).toBeVisible();
  await dialog.getByRole('button',{name:'New here? Register'}).click();
  const email=`e2e-${Date.now()}-${Math.random().toString(36).slice(2)}@example.test`;

@@ -1,7 +1,7 @@
 "use client";
 
-import { Component, useEffect, useState, type ReactNode } from "react";
-import { useLowGraphics, setLowGraphics, shouldMountWebGL } from "@/hooks/useGraphicsMode";
+import { Component, useCallback, useEffect, useState, type ReactNode } from "react";
+import { useLowGraphics, shouldMountWebGL } from "@/hooks/useGraphicsMode";
 import SeatMatrix, { ScreenBar } from "@/components/booking/SeatMatrix";
 import { Canvas, useThree } from "@react-three/fiber";
 import * as THREE from "three";
@@ -116,7 +116,8 @@ class WebGLBoundary extends Component<{ children: ReactNode }, { failed: boolean
 export default function SceneCanvas() {
   const [lost, setLost] = useState(false);
   const low = useLowGraphics();
-  return <div className="relative h-full"><button type="button" aria-pressed={low} onClick={()=>setLowGraphics(!low)} className="absolute right-3 bottom-3 z-50 rounded border border-slate-500 bg-slate-900 px-3 py-2 text-xs text-white">{low?'Enable 3D':'2D Only / Low-Graphics Mode'}</button>{shouldMountWebGL(low,lost)?<WebGLBoundary><Scene onContextLost={() => setLost(true)} /></WebGLBoundary>:<MapFallback low={low} />}</div>;
+  const handleContextLost = useCallback(() => setLost(true), []);
+  return <div className="relative h-full">{shouldMountWebGL(low,lost)?<WebGLBoundary><Scene onContextLost={handleContextLost} /></WebGLBoundary>:<MapFallback low={low} />}</div>;
 }
 
 function Scene({ onContextLost }: { onContextLost: () => void }) {
