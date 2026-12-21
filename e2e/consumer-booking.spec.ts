@@ -11,17 +11,32 @@ test('hall exploration, isolated group preview and sandbox booking lifecycle',as
  await expect(page.getByText('2D-only mode is active.')).toBeVisible();
  await controls.getByRole('button',{name:'Details & tools',exact:true}).click();
  await expect(drawer).toBeVisible();
- await drawer.getByRole('tab',{name:'Analysis',exact:true}).click();
- await drawer.getByText('Viewing analysis & comparison', {exact:true}).click();
- await drawer.getByLabel('Viewer eye height', {exact:true}).selectOption('child');
- await drawer.getByLabel('Recommendation profile', {exact:true}).selectOption('best-comfort');
- await expect(drawer.getByRole('status').filter({hasText:'Best available'})).toBeVisible({timeout:30_000});
- await drawer.getByText('Experience Intelligence', {exact:true}).click();
- await drawer.getByRole('tab',{name:'Group Finder',exact:true}).click();
- await drawer.getByLabel('Allow multi-row blocks', {exact:true}).check();
- await drawer.getByRole('button',{name:'Find group',exact:true}).click();
- await expect(drawer.getByRole('button',{name:'Select These Seats',exact:true})).toBeEnabled();
- await drawer.getByRole('button',{name:'Select These Seats',exact:true}).click();
+ const analysisTab=drawer.getByRole('tab',{name:'Analysis',exact:true});
+ await analysisTab.click();
+ await expect(analysisTab).toHaveAttribute('aria-selected','true');
+ // Both analysis sections are native, initially closed <details> disclosures.
+ const viewing=drawer.locator('details').filter({has:page.locator('summary').filter({hasText:/^Viewing analysis & comparison$/})});
+ await viewing.locator(':scope > summary').click();
+ await expect(viewing).toHaveAttribute('open','');
+ // These are selects nested in labels; label text also contains option text,
+ // so an exact getByLabel match is not reliable here.
+ const eyeHeight=viewing.locator('label').filter({hasText:'Viewer eye height'}).locator('select');
+ await eyeHeight.selectOption('child');
+ await expect(eyeHeight).toHaveValue('child');
+ const profile=viewing.locator('label').filter({hasText:'Recommendation profile'}).locator('select');
+ await profile.selectOption('best-comfort');
+ await expect(profile).toHaveValue('best-comfort');
+ await expect(viewing.getByRole('status').filter({hasText:'Best available'})).toBeVisible({timeout:30_000});
+ const intelligence=drawer.locator('details').filter({has:page.locator('summary').filter({hasText:/^Experience Intelligence$/})});
+ await intelligence.locator(':scope > summary').click();
+ await expect(intelligence).toHaveAttribute('open','');
+ const groupTab=intelligence.getByRole('tab',{name:'Group Finder',exact:true});
+ await expect(groupTab).toHaveAttribute('aria-selected','true');
+ await intelligence.getByRole('checkbox',{name:'Allow multi-row blocks',exact:true}).check();
+ await intelligence.getByRole('button',{name:'Find group',exact:true}).click();
+ const selectSeats=intelligence.getByRole('button',{name:'Select These Seats',exact:true});
+ await expect(selectSeats).toBeEnabled();
+ await selectSeats.click();
  const proceed=page.getByLabel('Selected seats',{exact:true}).getByRole('button',{name:'Confirm Seats',exact:true});
  const toggle=controls.getByRole('button',{name:'Enable 3D',exact:true});
  const toggleBox=await toggle.boundingBox(),proceedBox=await proceed.boundingBox();
@@ -31,6 +46,7 @@ test('hall exploration, isolated group preview and sandbox booking lifecycle',as
   toggleBox!.y+toggleBox!.height<=proceedBox!.y || proceedBox!.y+proceedBox!.height<=toggleBox!.y,
   `Graphics toggle ${JSON.stringify(toggleBox)} must not overlap Confirm Seats ${JSON.stringify(proceedBox)}`,
  ).toBe(true);
+ await expect(proceed).toBeEnabled();
  await proceed.click();
  const dialog=page.getByRole('dialog',{name:'Confirm booking'});await expect(dialog).toBeVisible();
  await dialog.getByRole('button',{name:'New here? Register'}).click();
@@ -44,13 +60,14 @@ test('hall exploration, isolated group preview and sandbox booking lifecycle',as
  const login=await loginResponse;expect(login.status(),`Sign-in failed: ${await login.text()}`).toBe(200);
  const lock=await lockResponse;expect(lock.status(),`Seat hold failed: ${await lock.text()}`).toBe(200);
  await expect(dialog.getByLabel(/Sandbox Payment/)).toBeVisible({timeout:30_000});
- await dialog.getByLabel(/Sandbox Payment/).selectOption('declined');
+ const payment=dialog.getByLabel(/Sandbox Payment/);
+ await payment.selectOption('declined');
  await dialog.getByRole('button',{name:'Confirm demo booking'}).click();
  await expect(dialog.getByText(/Sandbox payment declined/)).toBeVisible();
  const reservationsAfterDecline=await page.request.get('/api/seats?reservations=1');expect(reservationsAfterDecline.ok()).toBeTruthy();expect((await reservationsAfterDecline.json()).bookings).toHaveLength(0);
- await dialog.getByLabel(/Sandbox Payment/).selectOption('approved');
+ await payment.selectOption('approved');
  await dialog.getByRole('button',{name:'Confirm demo booking'}).click();
- await expect(dialog.getByText(/confirmed/i).first()).toBeVisible({timeout:30_000});
+ await expect(dialog.getByText('Demo booking confirmed — not valid for entry',{exact:true})).toBeVisible({timeout:30_000});
  await page.reload();await expect(page.getByRole('button',{name:'My Bookings'})).toBeVisible({timeout:30_000});
  await page.getByRole('button',{name:'My Bookings'}).click();
  const reservations=page.getByRole('dialog',{name:'My bookings'});await expect(reservations.getByText('curved-dolby')).toBeVisible();
