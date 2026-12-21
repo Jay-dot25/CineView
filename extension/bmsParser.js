@@ -590,7 +590,8 @@
         height: finiteOr(seat.height, 22) || 22,
         fill: seat.fill,
         stroke: seat.stroke,
-        status: String(seat.status || "booked"),
+        status: mapperStatus(seat.status),
+        areaNumber: seat.areaNumber || seat.priceCode || "Standard",
       });
     });
     report.used = usable.length;
@@ -622,7 +623,18 @@
         if (d > 2) gaps.push(d);
       }
     });
-    var pitch = median(gaps) || 28;
+    // Fit a pitch near the physical box width even when every observed gap
+    // spans multiple columns (e.g. 56 and 84 pixels around an aisle).
+    var boxWidth = median(usable.map(function (seat) { return seat.width; })) || 22;
+    var pitch = median(gaps) || boxWidth * 1.25;
+    if (gaps.length && Math.min.apply(null, gaps) > boxWidth * 1.65) {
+      var best = Infinity;
+      for (var candidate = boxWidth; candidate <= boxWidth * 1.6; candidate += 0.25) {
+        var err = gaps.reduce(function (sum, gap) { return sum + Math.abs(gap / candidate - Math.round(gap / candidate)); }, 0);
+        err += Math.abs(candidate - boxWidth * 1.27) * 0.0001;
+        if (err < best) { best = err; pitch = candidate; }
+      }
+    }
 
     var origin = Infinity;
     usable.forEach(function (s) {
@@ -655,6 +667,7 @@
         w: median(widths) || 22,
         h: median(heights) || 22,
         price: prices.length ? median(prices) : 0,
+        tierFallback: "Tier " + list[0].areaNumber,
         seats: list
           .slice()
           .sort(function (a, b) {
@@ -718,7 +731,7 @@
    */
   function konvaScreenSide(snapshot, rows) {
     var screen = snapshot && snapshot.screen;
-    if (!screen || !rows.length) return "bottom";
+    if (!screen || !rows.length) return "top";
     var top = rows[0].y;
     var bottom = rows[rows.length - 1].y;
     if (screen.y < top) return "top";
@@ -1513,7 +1526,7 @@
     var venueCode = META.venueCodeFrom ? META.venueCodeFrom(location.href) : "";
 
     return {
-      movieTitle: title || "Seat map",
+      movieTitle: title || (META.cleanTitle ? META.cleanTitle(document.title || "") : document.title) || "Seat map",
       theatreInfo: subtitle || [time, theatre].filter(Boolean).join(" at "),
       theatreName: theatre || "",
       venueCode: venueCode,
@@ -1553,13 +1566,14 @@
   function buildPayload(rowsBackToFront, options) {
     var tiers = options.tiers || [];
     var crossAisle = crossAisleRows(rowsBackToFront, tiers);
-    var ordered = rowsBackToFront.slice().reverse();
+    var ordered = options.screenPosition === "top" ? rowsBackToFront.slice() : rowsBackToFront.slice().reverse();
     var outRows = [];
     var tierMap = new Map();
     var clickables = {};
 
     ordered.forEach(function (r, idx) {
       var tier = tierForRow(r, tiers, r.price);
+      if (!tiers.length && r.tierFallback) tier = { name: r.tierFallback, price: r.price };
       /* The page's own price wins over the header's band. The header is a
          label that can be stale or shared between two rows, while `curPrice`
          is the number the user is actually charged for that seat. */
@@ -1585,7 +1599,7 @@
           label = String(number === null || number === undefined ? "" : number).trim();
         }
         if (!label) return;
-        var id = r.label + "-" + label;
+        var id = s.source === "konva" && s.seatId ? String(s.seatId) : r.label + "-" + label;
         if (usedIds[id]) {
           usedIds[id] += 1;
           id = id + "#" + usedIds[id];

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "CineView 3D: seat maps in three dimensions",
   "short_name": "CineView 3D",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Adds one compact button to a live seat-layout page and opens that exact auditorium in 3D. Never opens anything by itself.",
   "permissions": [
     "storage",

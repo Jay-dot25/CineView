@@ -52,14 +52,14 @@
    * Only ever asked when the user has already pressed a button, so nothing here
    * runs while the page is merely open.
    */
-  var CAPTURE_REQUEST = "cineview:bms-capture-request";
+  var CAPTURE_REQUEST = "CINEVIEW_SCAN_KONVA";
   var CAPTURE_RESPONSE = "cineview:bms-capture-response";
   /** One attempt: long enough for a busy main thread, short enough to retry. */
   var CAPTURE_TIMEOUT = 250;
   /** Attempts per scan. Four of them is one second of a page that is asleep. */
   var CAPTURE_ATTEMPTS = 4;
   /** Click one seat on the page's own Konva seat handler, by seat id. */
-  var CLICK_REQUEST = "cineview:bms-click-seat";
+  var CLICK_REQUEST = "CINEVIEW_CLICK_KONVA_SEAT";
   var CLICK_RESPONSE = "cineview:bms-click-seat-response";
   var CLICK_TIMEOUT = 700;
 
@@ -85,8 +85,8 @@
 
     function onMessage(event) {
       var data = event && event.data;
-      if (!data || data.type !== CAPTURE_RESPONSE) return;
-      if (data.requestId && data.requestId !== requestId) return;
+      if ((event.source && event.source !== window) || !data || data.type !== CAPTURE_RESPONSE) return;
+      if (data.requestId !== requestId) return;
       finish(data);
     }
 
@@ -194,7 +194,7 @@
    * group was found; the status is then re-read and the layout is resent, so
    * both surfaces end up on what the page actually did.
    */
-  function requestSeatClick(seatId, cb) {
+  function requestSeatClick(seatId, cb, selected) {
     if (currentSite() !== "bookmyshow" || !seatId) return cb(null);
     var settled = false;
     var timer = null;
@@ -210,14 +210,14 @@
 
     function onMessage(event) {
       var data = event && event.data;
-      if (!data || data.type !== CLICK_RESPONSE) return;
-      if (data.requestId && data.requestId !== requestId) return;
+      if ((event.source && event.source !== window) || !data || data.type !== CLICK_RESPONSE) return;
+      if (data.requestId !== requestId) return;
       finish(data);
     }
 
     window.addEventListener("message", onMessage);
     try {
-      window.postMessage({ type: CLICK_REQUEST, requestId: requestId, seatId: seatId }, "*");
+      window.postMessage({ type: CLICK_REQUEST, requestId: requestId, seatId: seatId, selected: selected }, "*");
     } catch (e) {
       finish(null);
       return;
@@ -547,6 +547,18 @@
       }, wait);
     });
     state.observer.observe(document.body, { childList: true, subtree: true, attributes:true, attributeFilter:["class","aria-pressed","aria-selected","aria-disabled","disabled","data-status"] });
+    // Konva repaints without DOM mutations. Re-read after a host canvas gesture
+    // so selections made on the booking page can flow back to the viewer.
+    var canvasTimer = null;
+    function canvasChanged(event) {
+      if (!state.open || !state.ready || !onSeatRoute() || currentSite() !== "bookmyshow") return;
+      var target = event.target;
+      if (!target || String(target.tagName).toLowerCase() !== "canvas" || (state.host && state.host.contains(target))) return;
+      if (canvasTimer) clearTimeout(canvasTimer);
+      canvasTimer = setTimeout(function () { canvasTimer = null; if (state.open && state.ready && onSeatRoute()) runScan(true); }, 250);
+    }
+    document.addEventListener("click", canvasChanged, true);
+    document.addEventListener("touchend", canvasChanged, true);
   }
 
   /* ------------------------------------------------------------------ */
@@ -1150,7 +1162,7 @@
             if (merged) sendLayout(merged);
           });
         }, 120);
-      });
+      }, wantSelected);
       return;
     }
 
