@@ -8,6 +8,7 @@ import { Canvas, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { RectAreaLightUniformsLib, RoomEnvironment } from "three-stdlib";
 import CinemaEnvironment from "./CinemaEnvironment";
+import { isConstrainedRenderer } from "@/components/viewer/surfaceMaps";
 import Screen3D from "./Screen3D";
 import Seats3D from "./Seats3D";
 import Intelligence3D from "./Intelligence3D";
@@ -38,9 +39,9 @@ function StudioEnvironment() {
        ceiling and still soft enough to remove the hard room edges. */
     const env = pmrem.fromScene(RoomEnvironment(), 0.04);
     scene.environment = env.texture;
-    // Dark cinema: the whole hall's reflections stay at or below 0.08 so the
-    // screen, not the room, is what glows.
-    scene.environmentIntensity = 0.08;
+    // Restrained environment reflections give fabric a soft highlight without
+    // changing the screen or adding another tone-mapping pass.
+    scene.environmentIntensity = 0.20;
     return () => {
       env.dispose();
       pmrem.dispose();
@@ -51,6 +52,17 @@ function StudioEnvironment() {
   /* `preset` loads from the CDN and is not needed: the PMREM room above is the
      environment. The drei <Environment> here only contributes a second,
      unblurred map, so it is left out and the room stands on its own. */
+  return null;
+}
+
+/** Avoid a second full scene render for shadows on software/mobile GPUs. */
+function ShadowQuality() {
+  const gl = useThree((s) => s.gl);
+  useEffect(() => {
+    gl.shadowMap.enabled = !isConstrainedRenderer(gl);
+    gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    return () => { gl.shadowMap.enabled = false; };
+  }, [gl]);
   return null;
 }
 
@@ -149,6 +161,7 @@ function Scene({ onContextLost }: { onContextLost: () => void }) {
         <color attach="background" args={["#0e0f11"]} />
         <RoomAtmosphere />
         <StudioEnvironment />
+        <ShadowQuality />
 
         <CinemaEnvironment />
         {model && <ImportedModel model={model} />}

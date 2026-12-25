@@ -1,11 +1,25 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { isIP } from 'node:net';
 import { ZodError } from 'zod';
 import { logEvent } from '@/server/logger';
 import { AuthError } from './index';
 const rates = new Map<string, { count: number; reset: number }>();
+/**
+ * Next's route request does not provide an authenticated socket peer. Never
+ * infer one from arbitrary forwarding headers. Only opt in when network
+ * policy ensures that a trusted edge replaces this single-value header.
+ */
+export function rateLimitClient(request: NextRequest): string {
+  if (process.env.CINEVIEW_TRUST_EDGE_CLIENT_IP !== '1') return 'unknown';
+  const candidate = request.headers.get('x-cineview-client-ip')?.trim() ?? '';
+  const version = candidate.includes('%') ? 0 : isIP(candidate);
+  if (version === 4) return candidate;
+  if (version === 6) return new URL(`http://[${candidate}]/`).hostname.slice(1, -1);
+  return 'unknown';
+}
 /** Process-local only; use a shared trusted-proxy-aware limiter before deployment. */
 export function rateLimit(request: NextRequest, scope: string, max = 20) {
-  const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  const ip = rateLimitClient(request);
   const key = `${scope}:${ip}`, now = Date.now();
   const row = rates.get(key);
   if (!row || row.reset <= now) rates.set(key, { count: 1, reset: now + 60_000 });

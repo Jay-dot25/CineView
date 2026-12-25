@@ -63,7 +63,8 @@
   var REQUEST = "cineview:bms-capture-request";
   var RESPONSE = "cineview:bms-capture-response";
   /** Click one seat by id, on the page's own seat handler. */
-  var CLICK_REQUEST = "cineview:bms-click-seat";
+  var CLICK_REQUEST = "CINEVIEW_CLICK_KONVA_SEAT";
+  var SCAN_REQUEST = "CINEVIEW_SCAN_KONVA";
   var CLICK_RESPONSE = "cineview:bms-click-seat-response";
 
   /** Guard against a page that paints forever: bound the per-frame arrays. */
@@ -796,36 +797,15 @@
     return l >= 140 && l <= 246;
   }
 
-  /**
-   * The status BookMyShow means, from its own record first and the drawing
-   * second.
-   *
-   * `seatStatus` is 1 for on sale and 2 for taken. A picked seat is status 1
-   * with a solid green fill, which is why the fill is checked before anything
-   * else: it is the only signal that distinguishes "you chose it" from "it is
-   * for sale".
-   */
+  /** The page record is authoritative; unknown states remain unavailable. */
   function konvaStatus(seatObj, fill, stroke, seatType) {
     var type = String(seatType || "");
-    if (isKonvaGreen(fill)) return "selected";
-    if (/selected/i.test(type)) return "selected";
-    var status = Number(seatObj && seatObj.seatStatus);
-    if (status === 2) return "booked";
-    if (/booked|sold|held|unavailable|blocked/i.test(type)) return "booked";
-    if (/available|bestseller/i.test(type)) return "available";
-    // Sold boxes are a flat light grey with no seat hairline; an on-sale box is
-    // white and carries a green or amber border.
-    var strokedGreen = false;
-    var sc = rgba(stroke);
-    if (sc) {
-      var amber = sc[0] > 180 && sc[1] > 110 && sc[2] < 115;
-      var green = sc[1] > sc[0] + 18 && sc[1] > sc[2] + 18;
-      strokedGreen = green || amber;
-    }
-    if (!strokedGreen && isKonvaGrey(fill) && !isKonvaNearWhite(fill)) return "booked";
-    if (status === 1) return "available";
-    if (isKonvaNearWhite(fill)) return "available";
-    return "available";
+    var raw = seatObj && seatObj.seatStatus;
+    var status = raw === null || raw === undefined || raw === "" ? NaN : Number(raw);
+    if (status === 2 || /booked|sold|held|unavailable|blocked/i.test(type)) return "booked";
+    if (status === 1 || /selected/i.test(type)) return "selected";
+    if (status === 0 || /avail/i.test(type)) return "available";
+    return "booked";
   }
 
   /**
@@ -1069,6 +1049,11 @@
     }
   }
 
+  function groupId(group) {
+    try { return String(attrOf(group, "id") || (typeof group.id === "function" ? group.id() : "") || ""); }
+    catch (e) { return String(attrOf(group, "id") || ""); }
+  }
+
   /**
    * Read the whole room from the Konva scene graph.
    *
@@ -1093,7 +1078,7 @@
       for (var n = 0; n < nodes.length; n++) {
         var node = nodes[n];
         if (node === stage) continue;
-        if (attrOf(node, "seatObj")) seatGroups.push(node);
+        if (/^group$/i.test(nodeClass(node)) && (attrOf(node, "seatObj") || /^Seat-/i.test(groupId(node)))) seatGroups.push(node);
       }
       if (seatGroups.length) {
         candidates.push({ stage: stage, nodes: nodes, seatGroups: seatGroups, area: stageArea(stage), index: s });
@@ -1104,6 +1089,20 @@
       return b.seatGroups.length - a.seatGroups.length || b.area - a.area;
     });
     var chosen = candidates[0];
+    // A map can span multiple stages; duplicate IDs (e.g. a minimap) are
+    // deduplicated in favour of the stage with the most seats.
+    chosen = { stage: chosen.stage, area: chosen.area, index: chosen.index, nodes: [], seatGroups: [] };
+    var seenGroups = Object.create(null);
+    candidates.forEach(function (candidate) {
+      chosen.nodes = chosen.nodes.concat(candidate.nodes);
+      candidate.seatGroups.forEach(function (group) {
+        var obj = attrOf(group, "seatObj") || {};
+        var id = String(obj.seatId || groupId(group) || "");
+        if (id && seenGroups[id]) return;
+        if (id) seenGroups[id] = true;
+        chosen.seatGroups.push(group);
+      });
+    });
 
     var seats = [];
     var accessibleAt = 0;
@@ -1132,8 +1131,9 @@
       var stroke = attrOf(rect, "stroke");
       var seatType = seatObj.seatType === undefined ? attrOf(group, "seatType") : seatObj.seatType;
 
+      var idParts = /^Seat-([^-]+)-[^-]+-([^-]+)/i.exec(groupId(group));
       var rowLabel = String(
-        seatObj.rowNumber === undefined || seatObj.rowNumber === null ? "" : seatObj.rowNumber
+        seatObj.rowNumber === undefined || seatObj.rowNumber === null ? (idParts ? idParts[1] : "") : seatObj.rowNumber
       ).trim();
       var printed = seatObj.displaySeatNumber;
       if (printed === undefined || printed === null || String(printed).trim() === "") {
@@ -1142,6 +1142,7 @@
       if ((printed === undefined || printed === null || String(printed).trim() === "") && text) {
         printed = nodeText(text);
       }
+      if ((printed === undefined || printed === null || String(printed).trim() === "") && idParts) printed = idParts[2];
       var label = String(printed === undefined || printed === null ? "" : printed).trim();
 
       var status = konvaStatus(seatObj, fill, stroke, seatType);
@@ -1160,7 +1161,7 @@
          capture from the other side. The node itself never leaves this world. */
       seats.push({
         seatId: String(
-          seatObj.seatId || attrOf(group, "id") || attrOf(group, "name") || rowLabel + "-" + label
+          seatObj.seatId || groupId(group) || attrOf(group, "name") || rowLabel + "-" + label
         ),
         rowLabel: String(rowLabel),
         label: String(label),
@@ -1176,6 +1177,8 @@
         seatStatus: seatObj.seatStatus === undefined ? null : safeJson(seatObj.seatStatus),
         seatType: seatType === undefined ? null : safeJson(seatType),
         areaCode: seatObj.areaCode === undefined ? null : safeJson(seatObj.areaCode),
+        areaNumber: seatObj.areaNumber == null ? null : String(seatObj.areaNumber),
+        priceCode: seatObj.priceCode == null ? null : String(seatObj.priceCode),
         node: group,
       });
     }
@@ -1213,8 +1216,8 @@
       if (/^Text$/i.test(className) || /text/i.test(className)) {
         var content = nodeText(tnode).trim();
         if (!content) continue;
-        if (/(?:₹|rs\.?)\s*\d/i.test(content) && content.length < 60) {
-          tiers.push({ text: String(content), x: num(tnode.x(), 0), y: num(tnode.y(), 0) });
+        if ((/(?:₹|rs\.?)\s*\d/i.test(content) || /gold|silver|platinum|recliner|executive|premium|standard|classic/i.test(content)) && content.length < 60) {
+          tiers.push({ text: String(content), x: coordOf(tnode, "x"), y: coordOf(tnode, "y") });
         } else if (/all eyes this way|screen this way|screen/i.test(content) && content.length < 80) {
           if (!screen) {
             screen = { text: String(content), x: num(tnode.x(), 0), y: num(tnode.y(), 0), source: "text" };
@@ -1280,18 +1283,25 @@
    * screen. The caller re-reads the room afterwards, so the outcome is whatever
    * the page actually did, never what was assumed.
    */
-  function clickKonvaSeat(seatId) {
+  function clickKonvaSeat(seatId, selected) {
     var want = String(seatId || "");
     if (!want) return { ok: false, reason: "no seat id" };
-    var stages = konvaStages();
+    var stages = konvaStages().slice();
+    // Match the same primary stage used by the snapshot when IDs appear on
+    // both a minimap and the main seat map.
+    stages.sort(function (a, b) {
+      function count(stage) { return konvaNodes(stage).filter(function (node) { return /^group$/i.test(nodeClass(node)) && (attrOf(node, "seatObj") || /^Seat-/i.test(groupId(node))); }).length; }
+      return count(b) - count(a) || stageArea(b) - stageArea(a);
+    });
     var chosen = null;
     for (var s = 0; s < stages.length && !chosen; s++) {
       var nodes = konvaNodes(stages[s]);
       for (var n = 0; n < nodes.length; n++) {
         var node = nodes[n];
         var obj = attrOf(node, "seatObj");
-        if (!obj) continue;
-        var id = String(obj.seatId || attrOf(node, "id") || "");
+        if (!/^group$/i.test(nodeClass(node))) continue;
+        obj = obj || {};
+        var id = String(obj.seatId || groupId(node) || "");
         if (id === want) {
           chosen = { stage: stages[s], group: node, seatObj: obj };
           break;
@@ -1302,6 +1312,8 @@
 
     var before = konvaStatus(chosen.seatObj, attrOf(seatParts(chosen.group).rect, "fill"), null, chosen.seatObj.seatType);
     var group = chosen.group;
+    if (before === "booked") return { ok: false, reason: "seat unavailable", seatId: want };
+    if (typeof selected === "boolean" && (before === "selected") === selected) return { ok: true, reason: "already in requested state", seatId: want };
 
     /* The page's own handler, invoked directly on the seat's Group with a
        real event, so its bookkeeping stays sane. This is the priority path
@@ -1478,6 +1490,8 @@
             seatStatus: safeJson(seat.seatStatus),
             seatType: safeJson(seat.seatType),
             areaCode: safeJson(seat.areaCode),
+            areaNumber: safeJson(seat.areaNumber),
+            priceCode: safeJson(seat.priceCode),
           });
         }
         konva = {
@@ -1580,7 +1594,7 @@
   window.addEventListener("message", function (event) {
     var data = event && event.data;
     if (!data) return;
-    if (data.type !== REQUEST && data.type !== CLICK_REQUEST) return;
+    if (data.type !== REQUEST && data.type !== SCAN_REQUEST && data.type !== CLICK_REQUEST && data.type !== "cineview:bms-click-seat") return;
     // Answer only the same document, and only with read-only data. A real
     // other-window sender (iframe, opener) always carries a non-null source
     // and is rejected here; a null source is this document's own postMessage
@@ -1588,10 +1602,10 @@
     // The type and requestId checks below still gate every reply.
     if (event.source && event.source !== window) return;
 
-    if (data.type === CLICK_REQUEST) {
+    if (data.type === CLICK_REQUEST || data.type === "cineview:bms-click-seat") {
       var clicked;
       try {
-        clicked = clickKonvaSeat(data.seatId);
+        clicked = clickKonvaSeat(data.seatId, data.selected);
       } catch (e) {
         clicked = { ok: false, reason: String(e && e.message) };
       }

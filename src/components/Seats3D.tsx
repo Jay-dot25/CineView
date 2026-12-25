@@ -4,9 +4,11 @@ import { isLookDrag } from "@/utils/seatLook";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { ThreeEvent } from "@react-three/fiber";
-import { SEAT_GEOMETRY } from "@/config/theatreConfig";
+import { CHAIR_SPECS, backHeight, headrestPillow, headrestTop, hideFocusedChair, type ChairSpec } from "@/engine/viewing/chairGeometry";
+export { CHAIR_SPECS, chairPanTop, backHeight, headrestPillow, headrestTop } from "@/engine/viewing/chairGeometry";
 import { limb, loftGeometry, merge, slab } from "@/utils/proceduralGeometry";
 import { acousticView } from "@/engine/intelligence/viewModels";
+import { useSurfaceMaps } from "@/components/viewer/surfaceMaps";
 import { useBookingStore } from "@/store/useBookingStore";
 import type { Seat, SeatCategory } from "@/types";
 
@@ -57,90 +59,6 @@ function hashString(s: string) {
 /* ------------------------------------------------------------------ */
 /* Chair definition                                                    */
 /* ------------------------------------------------------------------ */
-
-type SeatFinish = "fabric" | "leather" | "velvet";
-
-export interface ChairSpec {
-  tier: SeatCategory;
-  width: number;
-  depth: number;
-  finish: SeatFinish;
-  /** Backrest recline in radians (positive tilts the head rearwards). */
-  recline: number;
-  /** Padded calf-rest + warm under-glow (recliners). */
-  luxe: boolean;
-  /** Seat pan height above the riser. */
-  panY: number;
-}
-
-export const CHAIR_SPECS: Record<SeatCategory, ChairSpec> = {
-  // Woven crimson cinema fabric, classic straight-back.
-  Normal: {
-    tier: "Normal",
-    width: 0.52,
-    depth: 0.6,
-    finish: "fabric",
-    recline: 0.15,
-    luxe: false,
-    panY: SEAT_GEOMETRY.seatHeight,
-  },
-  Executive: {
-    tier: "Executive",
-    width: 0.53,
-    depth: 0.62,
-    finish: "fabric",
-    recline: 0.17,
-    luxe: false,
-    panY: SEAT_GEOMETRY.seatHeight,
-  },
-  // Dark charcoal stitched leather, slightly deeper and more relaxed.
-  Premium: {
-    tier: "Premium",
-    width: 0.53,
-    depth: 0.66,
-    finish: "leather",
-    recline: 0.2,
-    luxe: false,
-    panY: SEAT_GEOMETRY.seatHeight - 0.01,
-  },
-  // Wide plush espresso leather armchair with calf-rest.
-  Recliner: {
-    tier: "Recliner",
-    width: 0.74,
-    depth: 0.94,
-    finish: "velvet",
-    recline: 0.34,
-    luxe: true,
-    panY: SEAT_GEOMETRY.seatHeight - 0.02,
-  },
-};
-
-/** Seat-pan top height above the riser for a chair. */
-export function chairPanTop(spec: ChairSpec): number {
-  return spec.panY + 0.02;
-}
-
-/**
- * Backrest height above the seat pan (mirrors `chairParts`).
- *
- * These are tuned so the *top of the headrest in the row in front stays below
- * a seated eye*, the classic cinema sightline rule. With a 0.24 m rake in
- * Screen 3 that is tight, so recliner backs stop just under the crown rather
- * than towering over it.
- */
-export function backHeight(spec: ChairSpec): number {
-  return spec.finish === "velvet" ? 0.66 : spec.finish === "leather" ? 0.72 : 0.7;
-}
-
-/** Oversized pillow pad added above the backrest (recliners only). */
-export function headrestPillow(spec: ChairSpec): number {
-  return spec.finish === "velvet" ? 0.18 : 0.06;
-}
-
-/** Top of the headrest above the riser (used to float seat tags). */
-export function headrestTop(spec: ChairSpec): number {
-  return chairPanTop(spec) + backHeight(spec) + headrestPillow(spec);
-}
 
 /**
  * The parts a chair is made of. Each entry becomes one InstancedMesh, so all
@@ -263,7 +181,7 @@ export function chairParts(spec: ChairSpec): ChairPart[] {
         g.rotateX(-tilt * 0.7);
         g.translate(
           side * W * 0.2,
-          crownY + pillow * 0.42,
+          crownY + pillow * 0.42 - 0.015,
           backZ + (crownY - pivotY) * Math.tan(tilt) * 0.9
         );
         return g;
@@ -362,48 +280,48 @@ function chairMaterial(kind: ChairPart["material"]) {
     case "fabric":
       // Deep crimson-burgundy woven cinema fabric.
       return new THREE.MeshStandardMaterial({
-        color: "#6b1420",
+        color: "#87313a",
         roughness: 0.86,
         metalness: 0.0,
-        envMapIntensity: 0.08,
+        envMapIntensity: 0.4,
       });
     case "fabricDeep":
       // Executive rows: deeper burgundy weave.
       return new THREE.MeshStandardMaterial({
-        color: "#521019",
+        color: "#6d252e",
         roughness: 0.88,
         metalness: 0.0,
-        envMapIntensity: 0.08,
+        envMapIntensity: 0.4,
       });
     case "leather":
       // Dark charcoal stitched leather with a soft sheen.
       return new THREE.MeshStandardMaterial({
-        color: "#23262e",
-        roughness: 0.45,
+        color: "#303139",
+        roughness: 0.62,
         metalness: 0.04,
-        envMapIntensity: 0.08,
+        envMapIntensity: 0.4,
       });
     case "velvet":
       // Plush dark-espresso / obsidian leather.
       return new THREE.MeshStandardMaterial({
-        color: "#1c1917",
-        roughness: 0.38,
+        color: "#292220",
+        roughness: 0.78,
         metalness: 0.03,
-        envMapIntensity: 0.08,
+        envMapIntensity: 0.4,
       });
     case "metal":
       return new THREE.MeshStandardMaterial({
         color: "#14161b",
         roughness: 0.55,
         metalness: 0.75,
-        envMapIntensity: 0.08,
+        envMapIntensity: 0.4,
       });
     case "chrome":
       return new THREE.MeshStandardMaterial({
         color: "#0a0b0e",
         roughness: 0.3,
         metalness: 0.9,
-        envMapIntensity: 0.08,
+        envMapIntensity: 0.4,
       });
     case "glow":
       return new THREE.MeshStandardMaterial({
@@ -423,17 +341,26 @@ interface ChairSetProps {
   seats: Seat[];
   category: SeatCategory;
   acousticColors?: Record<string,string>;
+  fabricMaps: ReturnType<typeof useSurfaceMaps>;
 }
 
-function ChairSet({ seats, category, acousticColors }: ChairSetProps) {
+function ChairSet({ seats, category, acousticColors, fabricMaps }: ChairSetProps) {
   const spec = useMemo(() => CHAIR_SPECS[category], [category]);
 
   const parts = useMemo(() => chairParts(spec), [spec]);
   // One material *instance* per part, created once, recreating these inside
   // render would leak GPU programmes and detach them from their meshes.
   const materials = useMemo(
-    () => parts.map((p) => chairMaterial(p.material)),
-    [parts]
+    () => parts.map((p) => {
+      const material = chairMaterial(p.material);
+      if (p.material === "fabric" || p.material === "fabricDeep" || p.material === "velvet") {
+        material.normalMap = fabricMaps.normalMap;
+        material.roughnessMap = fabricMaps.roughnessMap;
+        material.normalScale.set(0.12, 0.12);
+      }
+      return material;
+    }),
+    [parts, fabricMaps]
   );
   const refs = useRef<Record<string, THREE.InstancedMesh | null>>({});
   const baseColors=useMemo(()=>materials.map(m=>m.color.clone()),[materials]);
@@ -451,24 +378,19 @@ function ChairSet({ seats, category, acousticColors }: ChairSetProps) {
 
   const toggleSeat = useBookingStore((s) => s.toggleSeat);
   const setHovered = useBookingStore((s) => s.setHovered);
-  const hoveredId = useBookingStore((s) => s.hoveredSeatId);
-  const seatedId = useBookingStore((s) => s.cameraMode === "firstPerson" ? s.focusedSeatId : null);
+  const seatedId = useBookingStore((s) => s.cameraMode === "firstPerson" ? (s.focusedSeatId ?? s.selectedSeatIds[0] ?? null) : null);
 
-  // Place every part instance at its seat (plus a whisper of per-seat jitter so
-  // a row never looks machine-perfect), then lift the hovered chair slightly.
+  // The focused chair is entirely hidden in Seat View, preventing near-plane
+  // clipping at any eye height; other instances stay at their modeled pose.
   useLayoutEffect(() => {
-    const hoveredIdx = hoveredId
-      ? seats.findIndex((s) => s.id === hoveredId)
-      : -1;
     seats.forEach((s, i) => {
-      const jitter = ((hashString(s.id) % 1000) / 1000 - 0.5) * 0.012;
-      const lift = i === hoveredIdx ? 1.006 : 1;
-      dummy.position.set(s.x, s.y, s.z + jitter);
+      const lift = 1;
+      dummy.position.set(s.x, s.y, s.z);
       dummy.rotation.set(0, s.yaw ?? 0, 0);
       dummy.scale.set(lift, lift, lift);
       dummy.updateMatrix();
       parts.forEach((p) => {
-        if (s.id === seatedId && p.name === "backrest") {
+        if (hideFocusedChair(s.id, seatedId)) {
           dummy.scale.set(0, 0, 0);
           dummy.updateMatrix();
           refs.current[p.name]?.setMatrixAt(i, dummy.matrix);
@@ -480,7 +402,7 @@ function ChairSet({ seats, category, acousticColors }: ChairSetProps) {
     Object.values(refs.current).forEach((m) => {
       if (m) m.instanceMatrix.needsUpdate = true;
     });
-  }, [seats, parts, hoveredId, seatedId]);
+  }, [seats, parts, seatedId]);
 
   useLayoutEffect(()=>{
     const color=new THREE.Color();
@@ -488,7 +410,11 @@ function ChairSet({ seats, category, acousticColors }: ChairSetProps) {
       if(!['cushion','backrest','bolsters'].includes(part.name))return;
       const mesh=refs.current[part.name];if(!mesh)return;
       materials[index].color.copy(acousticColors?color.set('#ffffff'):baseColors[index]);
-      seats.forEach((seat,i)=>{color.set(acousticColors?.[seat.id]??'#ffffff');mesh.setColorAt(i,color);});
+      seats.forEach((seat,i)=>{
+        if (acousticColors) color.set(acousticColors[seat.id]??'#ffffff');
+        else { const variation=0.97+(hashString(seat.id)%61)/1000; color.setRGB(variation,variation,variation); }
+        mesh.setColorAt(i,color);
+      });
       if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
       materials[index].needsUpdate=true;
     });
@@ -1031,6 +957,7 @@ function BestSeatGuide() {
 /* ------------------------------------------------------------------ */
 
 export default function Seats3D() {
+  const fabricMaps = useSurfaceMaps("fabric");
   const seats = useBookingStore((s) => s.screening?.seats ?? EMPTY_SEATS);
   const showtimeId = useBookingStore((s) => s.showtimeId);
   const toggleSeat = useBookingStore((s) => s.toggleSeat);
@@ -1068,6 +995,7 @@ export default function Seats3D() {
             seats={byCategory[cat]}
             category={cat}
             acousticColors={colors}
+            fabricMaps={fabricMaps}
           />
         )
       )}

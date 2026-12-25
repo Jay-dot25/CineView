@@ -278,14 +278,19 @@ export function seatMetrics(
  * first, the screen from the UNIC width equations, then the exact C-value
  * rake recursion — every platform height is the smallest 10 mm step that
  * keeps ≥150 mm of sightline clearance over the eyes of the row in front.
+ * Unsurveyed embed maps can instead opt into an estimated fixed stadium rise.
  *
  * Physical order (0 = front) drives the recursion regardless of how the
  * source grid lists its rows (BMS/District deliver back-to-front).
  */
+/** Unsurveyed external maps use explicit architectural estimates. */
+export const SYNTHETIC_STAGE = { firstRowSetback: 4.8, screenBottom: 1.65 } as const;
+
 export function buildGridLayout(
   grid: AuditoriumGrid,
   showtimeId?: string,
-  occupancy = 0.3
+  occupancy = 0.3,
+  options: { estimatedRiser?: number; firstRowSetback?: number; screenBottom?: number } = {}
 ): GridLayout {
   const { gridCols } = grid;
   const P = ergoParams(countSeats(grid));
@@ -423,8 +428,10 @@ export function buildGridLayout(
     5.5,
     18.0
   );
-  const D1 = Math.max(0.6 * baseScreenW, 3.8);
-  const screenBottom = P.screenBottomZ;
+  const D1 = options.firstRowSetback !== undefined && Number.isFinite(options.firstRowSetback) && options.firstRowSetback > 0
+    ? options.firstRowSetback : Math.max(0.6 * baseScreenW, 3.8);
+  const screenBottom = options.screenBottom !== undefined && Number.isFinite(options.screenBottom) && options.screenBottom >= 0
+    ? options.screenBottom : P.screenBottomZ;
   const screenHeight = baseScreenW / UNIC.ASPECT;
   const screenTop = screenBottom + screenHeight;
 
@@ -489,7 +496,12 @@ export function buildGridLayout(
         screenBottom +
         ((eyePrev + UNIC.HEAD_C - screenBottom) * rowY[p]) / lastY -
         UNIC.EYE_H;
-      plat[p] = roundUp(Math.max(need, lastPlat));
+      // Synthetic embed maps have no measured elevations: use the explicitly
+      // estimated stadium step, not the catalogue's C-value design solver.
+      const rise = options.estimatedRiser;
+      plat[p] = rise !== undefined && Number.isFinite(rise) && rise >= 0
+        ? roundUp(lastPlat + rise)
+        : roundUp(Math.max(need, lastPlat));
     }
 
     const riser = p > 0 ? r3(plat[p] - plat[lastP]) : 0;
@@ -610,7 +622,9 @@ export function buildGridLayout(
     Math.max(lastY + P.rearClear, maxLandingEnd + 0.3)
   );
   const roomLength = r3(rearWallY + UNIC.SCREEN_BACK);
-  const ceilFront = r3(screenTop + 0.1);
+  // Leave room for masking at the largest supported screen scale in the
+  // estimated embed; the historical catalogue solver remains unchanged.
+  const ceilFront = r3(options.screenBottom !== undefined ? screenBottom + screenHeight * 1.3 + 0.35 : screenTop + 0.1);
   const ceilRear = r3(backY + 3.0);
   const lensY =
     Math.ceil(

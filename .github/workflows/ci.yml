@@ -27,6 +27,68 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run test:production-api
+      - run: npm run test:snapshot-clock-rollback
+      - run: node --check scripts/http-server.mjs
+  postgres-booking:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: cineview_test
+          POSTGRES_PASSWORD: ci_test_only
+          POSTGRES_DB: cineview_booking_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cineview_test -d cineview_booking_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:postgres
+        env:
+          CINEVIEW_TEST_DATABASE_URL: postgresql://cineview_test:ci_test_only@127.0.0.1:5432/cineview_booking_test
+      - run: npm run test:outbox
+        env:
+          CINEVIEW_TEST_DATABASE_URL: postgresql://cineview_test:ci_test_only@127.0.0.1:5432/cineview_booking_test
+      - run: npm run test:expiry
+        env:
+          CINEVIEW_TEST_DATABASE_URL: postgresql://cineview_test:ci_test_only@127.0.0.1:5432/cineview_booking_test
+      - run: npm run test:expiry-worker
+        env:
+          CINEVIEW_TEST_DATABASE_URL: postgresql://cineview_test:ci_test_only@127.0.0.1:5432/cineview_booking_test
+      - run: npm run test:snapshot
+        env:
+          CINEVIEW_TEST_DATABASE_URL: postgresql://cineview_test:ci_test_only@127.0.0.1:5432/cineview_booking_test
+      - run: npm run test:replay
+        env:
+          CINEVIEW_TEST_DATABASE_URL: postgresql://cineview_test:ci_test_only@127.0.0.1:5432/cineview_booking_test
+      - run: npm run test:consumer
+        env:
+          CINEVIEW_TEST_DATABASE_URL: postgresql://cineview_test:ci_test_only@127.0.0.1:5432/cineview_booking_test
+      - run: npm run build
+      - run: npm run test:multi-instance-durable
+        env:
+          CINEVIEW_TEST_DATABASE_URL: postgresql://cineview_test:ci_test_only@127.0.0.1:5432/cineview_booking_test
+      - run: npm run test:sse-replay
+        env:
+          CINEVIEW_TEST_DATABASE_URL: postgresql://cineview_test:ci_test_only@127.0.0.1:5432/cineview_booking_test
+      - run: npm run test:sse-outage
+        env:
+          CINEVIEW_TEST_DATABASE_URL: postgresql://cineview_test:ci_test_only@127.0.0.1:5432/cineview_booking_test
+      - run: npm run test:sse-shutdown
+        env:
+          CINEVIEW_TEST_DATABASE_URL: postgresql://cineview_test:ci_test_only@127.0.0.1:5432/cineview_booking_test
+      - run: npm run test:sse-backpressure
+        env:
+          CINEVIEW_TEST_DATABASE_URL: postgresql://cineview_test:ci_test_only@127.0.0.1:5432/cineview_booking_test
   browser:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_e2e)
     runs-on: ubuntu-latest

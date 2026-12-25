@@ -1,4 +1,5 @@
 import type { SeatCategory } from "@/types";
+import { SEAT_PAN_HEIGHT } from "@/engine/viewing/chairGeometry";
 import { AUDITORIUM_PRESETS } from "@/engine/auditorium/presets";
 import { generateSeatsFromSpec } from "@/engine/auditorium/generator";
 
@@ -30,7 +31,7 @@ import { generateSeatsFromSpec } from "@/engine/auditorium/generator";
  */
 export const SEAT_GEOMETRY = {
   /** Cushion-top height above the floor for a seat base. */
-  seatHeight: 0.43,
+  seatHeight: SEAT_PAN_HEIGHT,
   /** Eye height above the cushion (1.200 − 0.43). */
   eyeAboveCushion: 0.77,
   /** Seated eye height above the seat platform — UNIC EYE_H (1.200 m). */

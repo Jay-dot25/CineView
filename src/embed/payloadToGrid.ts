@@ -58,7 +58,8 @@ function geometryFor(payload: EmbedLayoutPayload) {
 
   const seatPitch = widest > 24 ? 0.54 : 0.58;
   const rowSpacing = 0.95;
-  const riserHeight = payload.rows.length > 11 ? 0.3 : 0.26;
+  // Estimated stadium rake, not a measured property of the source venue.
+  const riserHeight = 0.26;
 
   return {
     gridCols: Math.min(Math.max(maxCols, 1), 160),

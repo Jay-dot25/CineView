@@ -88,7 +88,7 @@ const err = (status) => e => { assert.equal(e.status,status); return true; };
     assert.equal(guestSnapshot.seats[w],'locked'); assert.deepEqual(guestSnapshot.ownLocks,[]);
     const ownerSnapshot = await (await seatsApi.GET(make('/api/seats?showtime='+encodeURIComponent(show),undefined,A.cookie))).json();
     assert.deepEqual(ownerSnapshot.ownLocks.map(x=>x.seatId),[w]);
-    assert.equal((await postApi({action:'unlock',showtime:show,ids:[w]},B.cookie)).status,403);
+    assert.equal((await postApi({action:'unlock',showtime:show,ids:[w],holdIds:[ownerSnapshot.ownLocks[0].holdId]},B.cookie)).status,403);
     const restored = await seatsApi.GET(make('/api/seats?reservations=1',undefined,A.cookie));
     assert.ok((await restored.json()).locks.some(x=>x.seatId===w));
     const declined = await postApi({action:'book',showtime:show,ids:[w],payment:'declined'},A.cookie,'api-decline-key'); assert.equal(declined.status,402);
@@ -102,19 +102,29 @@ const err = (status) => e => { assert.equal(e.status,status); return true; };
     assert.equal(eventResponse.status,200);
     assert.match(eventResponse.headers.get('content-type'),/text\/event-stream/);
     const reader = eventResponse.body.getReader();
-    const initial = new TextDecoder().decode((await reader.read()).value);
+    let buffered='';
+    async function readSseFrame() {
+      for (;;) {
+        const boundary=buffered.indexOf('\n\n');
+        if(boundary>=0){const frame=buffered.slice(0,boundary);buffered=buffered.slice(boundary+2);if(!frame.startsWith(':'))return frame;continue;}
+        const result=await reader.read();assert.equal(result.done,false,'SSE closed before update');buffered+=new TextDecoder().decode(result.value);
+      }
+    }
+    const initial = await readSseFrame();
     assert.match(initial,/event: snapshot/);
     await service.lockSeats(A.user.id,show,[w]);
-    const live = new TextDecoder().decode((await reader.read()).value);
-    assert.equal(JSON.parse(live.split('data: ')[1]).seats[w], 'locked');
+    let invalidation, update;
+    while(!update || !invalidation){const frame=await readSseFrame();if(frame.includes('event: inventory'))invalidation=frame;if(frame.includes('event: update'))update=frame;}
+    assert.match(invalidation,/^id: v1\./m);
+    assert.equal(JSON.parse(update.match(/^data: (.+)$/m)[1]).seats[w], 'locked');
     await reader.cancel();
-    await service.unlockSeats(A.user.id,show,[w]);
+    await service.unlockSeats(A.user.id,show,[w],[(await service.getSeatSnapshot(show,A.user.id)).ownLocks.find(x=>x.seatId===w).holdId]);
     await assert.rejects(service.lockSeats(null,show,[s]),err(401));
     const race = await Promise.allSettled([service.lockSeats(A.user.id,show,[s]),service.lockSeats(B.user.id,show,[s])]);
     assert.equal(race.filter(x=>x.status==='fulfilled').length,1);
     assert.equal(race.find(x=>x.status==='rejected').reason.status,409);
     const owner = race[0].status === 'fulfilled' ? A : B, other = owner === A ? B : A;
-    await assert.rejects(service.unlockSeats(other.user.id,show,[s]),err(403));
+    await assert.rejects(service.unlockSeats(other.user.id,show,[s],[(await service.getSeatSnapshot(show,owner.user.id)).ownLocks.find(x=>x.seatId===s).holdId]),err(403));
     await assert.rejects(service.confirmBooking(other.user.id,show,[s],'other-key'),err(403));
     let charges = 0;
     const counted = createBookingService(runtime.db, undefined, { async charge({idempotencyKey}) { charges++; return {reference:'sandbox:'+idempotencyKey}; } });

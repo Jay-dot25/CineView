@@ -1320,5 +1320,47 @@ console.log("\nthe venue code the cache keys on");
     M.venueCodeFrom("https://in.bookmyshow.com/movies/avengers") === "");
 }
 
+console.log("\ncaptured live Konva sample across two stages");
+{
+  const sample = require("../fixtures/bms-live-konva.json");
+  const dom = new JSDOM('<!doctype html><title>Live movie</title><h1>Live movie</h1>', {url:sample.url,runScripts:"outside-only"});
+  const w = dom.window;
+  class Node {
+    constructor(className, attrs) { this.className=className; this.attrs=attrs || {}; this.children=[]; }
+    getClassName() { return this.className; }
+    getChildren() { return this.children; }
+    getParent() { return this.parent; }
+    add(child) { child.parent=this; this.children.push(child); }
+    fire(type) { (this.fired ||= []).push(type); if (type === "click" && this.attrs.seatObj) { this.attrs.seatObj.seatStatus=1; this.attrs.seatObj.seatType="selected"; } }
+  }
+  const stages=[new Node("Stage",{}),new Node("Stage",{})], layers=stages.map(stage=>{const layer=new Node("Layer",{});stage.add(layer);return layer;});
+  const groups=[];
+  for (let i=0;i<sample.sampleKonva.length;i+=2) {
+    const g=new Node("Group",structuredClone(sample.sampleKonva[i].attrs));
+    g.add(new Node("Rect",sample.sampleKonva[i+1].attrs));
+    layers[i===0?0:1].add(g);groups.push(g);
+  }
+  w.Konva={stages};w.eval(read("metadata.js"));w.eval(read("bmsCanvasHook.js"));w.eval(read("bmsParser.js"));
+  const capture=w.__CineViewBmsHook.capture();
+  check("both stages contribute seats", capture.konva.seats.length===3, capture.konva.seats.length);
+  const result=w.__CineViewBmsParser.parse({captured:capture,quiet:true});
+  const row=result.payload.rows[0], seats=row.seats;
+  check("live identifiers, statuses and labels survive", seats.map(s=>s.id).join(',')===groups.map(g=>g.attrs.id).join(',') && seats.map(s=>s.status).join(',')==='booked,booked,available');
+  check("the 28px pitch retains the aisle", seats.map(s=>s.colIndex).join(',')==='0,2,5',seats.map(s=>s.colIndex));
+  check("area fallback and price survive",row.tierName==='Tier 2' && row.price===500,row);
+  check("occupied seat is not clicked",w.__CineViewBmsHook.clickKonvaSeat(groups[0].attrs.id,true).ok===false);
+  let response;
+  const post=w.postMessage.bind(w);
+  w.postMessage=(data,target)=>{ if(data.type==='cineview:bms-click-seat-response') response=data; return post(data,target); };
+  w.dispatchEvent(new w.MessageEvent('message',{source:w,data:{type:'CINEVIEW_CLICK_KONVA_SEAT',requestId:'sample-click',seatId:groups[2].attrs.id,selected:true}}));
+  w.postMessage=post;
+  check("click command invokes click and tap on the exact group",response && response.ok && response.requestId==='sample-click' && groups[2].fired.join(',')==='click,tap');
+  check("selected state is read back",w.__CineViewBmsHook.capture().konva.seats.find(s=>s.seatId===groups[2].attrs.id).status==='selected');
+  check("idempotent stale command does not click twice",w.__CineViewBmsHook.clickKonvaSeat(groups[2].attrs.id,true).ok && groups[2].fired.length===2);
+  groups[2].attrs.seatObj.seatStatus=99;groups[2].attrs.seatObj.seatType='unknown';
+  check("unknown live record is unavailable",w.__CineViewBmsHook.capture().konva.seats.find(s=>s.seatId===groups[2].attrs.id).status==='booked');
+  dom.window.close();
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -322,6 +322,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       routes.reasonFor(new URL("https://in.bookmyshow.com/movies/x")) === "bookmyshow-listing");
     check("the site is named for the parser",
       routes.siteOf(new URL("https://in.bookmyshow.com/movies/x/seat-layout/1")) === "bookmyshow");
+    check("District HTTPS matches the manifest", routes.urlStringAllowed("https://district.in/seat-layout/1"));
+    check("District HTTP is not injected", !routes.urlStringAllowed("http://district.in/seat-layout/1"));
+    check("local HTTPS is not injected", !routes.urlStringAllowed("https://localhost/test/district-seatmap.html"));
+    check("local HTTP fixture is injected", routes.urlStringAllowed("http://localhost/test/district-seatmap.html"));
     check("District is still District",
       routes.siteOf(new URL("https://www.district.in/movies/seat-layout/1")) === "district");
   }
@@ -494,7 +498,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     check("the hook matches every bookmyshow page, not only seat layouts",
       !!hookScript && (hookScript.matches || []).some((m) => /bookmyshow\.com\/\*/.test(m)),
       hookScript && hookScript.matches);
-    check("the manifest version moved with the fix", manifest.version === "2.0.0", manifest.version);
+    check("the manifest version moved with the fix", manifest.version === "2.0.1", manifest.version);
 
     /* The parse body must declare every variable it assigns. `rows` was
        assigned without a declaration, which is a ReferenceError under strict

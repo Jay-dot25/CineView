@@ -29,6 +29,8 @@ interface Props {
   onHover?: (id: string | null) => void;
   /** Smaller cells for the in-3D side panel. */
   compact?: boolean;
+  /** Scraped layouts use zero when the booking page did not expose a price. */
+  embed?: boolean;
   /**
    * Surface the matrix is drawn on. `light` is the booking page's paper; `dark`
    * is the in-3D panel, where a solid white tile is a flashlight in a dark
@@ -78,6 +80,7 @@ function SeatMatrix({
   onToggle,
   onHover,
   compact = false,
+  embed = false,
   showChrome = true,
   tone = "light",
   className,
@@ -217,10 +220,10 @@ function SeatMatrix({
                       onMouseLeave={() => onHover?.(null)}
                       onFocus={() => onHover?.(seat.id)}
                       aria-pressed={selected}
-                      aria-label={`Seat ${seat.id}, ${seat.category}, ${seat.tierLabel}, ₹${seat.price}, ${seat.accessibility === "wheelchair" ? "wheelchair bay, " : seat.accessibility === "companion" ? "companion seat, " : ""}${spec && obstacleNearSeat(spec,seat) ? "near obstacle, " : ""}${seat.status}${seat.best ? ", recommended best" : ""}`}
-                      title={`Row ${seat.row} · Seat ${seat.label || seat.number} · ${seat.tierLabel} ₹${seat.price}${
+                      aria-label={`Seat ${seat.id}, ${embed ? "" : `${seat.category}, `}${seat.tierLabel}, ${embed && seat.price <= 0 ? "price unavailable" : `₹${seat.price}`}, ${seat.accessibility === "wheelchair" ? "wheelchair bay, " : seat.accessibility === "companion" ? "companion seat, " : ""}${spec && obstacleNearSeat(spec,seat) ? "near obstacle, " : ""}${embed && seat.status === "booked" ? "unavailable or unconfirmed" : seat.status}${seat.best ? ", recommended best" : ""}`}
+                      title={`Row ${seat.row} · Seat ${seat.label || seat.number} · ${seat.tierLabel} · ${embed && seat.price <= 0 ? "Price unavailable" : `₹${seat.price}`}${
                         seat.status === "booked"
-                          ? " · Occupied"
+                          ? embed ? " · Unavailable or unconfirmed" : " · Occupied"
                           : seat.status === "locked"
                           ? " · On hold"
                           : ""

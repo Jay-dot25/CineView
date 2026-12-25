@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useBookingStore, selectionSummary } from "@/store/useBookingStore";
 import { CURRENCY } from "@/data/vijayawadaData";
-import { fetchSeats } from "@/lib/seatApi";
+import { fetchSnapshot } from "@/lib/seatApi";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import AuthForm from "@/components/account/AuthForm";
 
@@ -115,9 +115,9 @@ export default function BookingModal() {
             {!booking.uncertain && <button className="mt-4 mr-2 bg-crimson-600 px-4 py-2" onClick={async () => {
               const showtime = booking.showtimeId;
               if (!showtime) return;
-              const statuses = await fetchSeats(showtime);
-              if (!statuses || useBookingStore.getState().showtimeId !== showtime) return;
-              useBookingStore.getState().setSeatsStatus(statuses);
+              const snapshot = await fetchSnapshot(showtime);
+              if (!snapshot || useBookingStore.getState().showtimeId !== showtime) return;
+              useBookingStore.getState().applySnapshot(snapshot);
               dismissBooking();
               if (useBookingStore.getState().selectedSeatIds.length) void useBookingStore.getState().openBooking();
             }}>Refresh and retry</button>}

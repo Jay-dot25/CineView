@@ -1,13 +1,13 @@
 import { describe,it,expect } from 'vitest';
 import { AUDITORIUM_PRESETS } from '@/engine/auditorium/presets';
-import { calculateOptics, VIEWER_PROFILES, type OpticalContext } from '@/engine/viewing/optics';
+import { calculateOptics, viewerEyePosition, SEATED_EYE_FORWARD_M, VIEWER_PROFILES, type OpticalContext } from '@/engine/viewing/optics';
 import { screeningFromSpec } from '@/engine/auditorium/screening';
 import { scoreSeat } from '@/utils/seatScoring';
 const W=12, distance=W/(2*Math.tan(20*Math.PI/180));
 function fixture() {
  const spec=structuredClone(AUDITORIUM_PRESETS['curved-dolby']);
  spec.screen={kind:'flat',width:W,height:5,bottomElevation:1.15-2.5,z:0};spec.obstacles=[];spec.zones=[{id:'main',kind:'main',deckElevation:0,deckDepth:30}];
- const seat={id:'target',x:0,y:0,z:distance,yaw:0};
+ const seat={id:'target',x:0,y:0,z:distance+SEATED_EYE_FORWARD_M,yaw:0};
  const context:OpticalContext={spec,seats:[seat],occupancy:{}};
  return {spec,seat,context};
 }
@@ -35,8 +35,27 @@ describe('analytical optics',()=>{
   const spec=AUDITORIUM_PRESETS['curved-dolby'],screening=screeningFromSpec(spec),seat=screening.seats[0],context={spec,seats:screening.seats,occupancy:Object.fromEntries(screening.seats.map(s=>[s.id,s.status]))};
   const adapted=scoreSeat(seat,screening.seats,screening.preset,context),direct=calculateOptics(context,seat);expect(adapted.metrics.hfov).toBeCloseTo(direct.metrics.horizontalFovDeg.value,10);expect(adapted.metrics.cValueMm).toBeNull();
  });
+ it('models empty chair clearance, low eyes and tall simulated heads using the camera eye',()=>{
+  const {context,seat}=fixture();
+  context.spec.screen={kind:'flat',width:12,height:5,bottomElevation:1,z:0};
+  seat.z=10;seat.y=1.82;
+  const front={id:'front-chair',x:0,y:1.56,z:8.9,category:'Executive'};
+  context.seats=[seat,front];context.occupancy={};context.viewer=VIEWER_PROFILES.child;
+  const child=calculateOptics(context,seat);
+  expect(child.eye).toEqual(viewerEyePosition(seat,VIEWER_PROFILES.child));
+  expect(child.metrics.sightlineClearanceM!.value).toBeGreaterThan(0);
+  expect(child.metrics.screenVisibilityPct.value).toBe(100);
+  const low=calculateOptics({...context,viewer:{id:'low',name:'low',seatedEyeHeightM:0.6}},seat);
+  expect(low.metrics.sightlineClearanceM!.value).toBeLessThan(0);
+  expect(low.obstructions.some(o=>o.kind==='chair'&&o.id===front.id)).toBe(true);
+  const tall=calculateOptics({...context,occupancy:{[front.id]:'booked'},occupantHeadTopM:{[front.id]:1.4}},seat);
+  expect(tall.metrics.sightlineClearanceM!.value).toBeLessThan(child.metrics.sightlineClearanceM!.value);
+  expect(tall.obstructions.some(o=>o.kind==='head'&&o.id===front.id)).toBe(true);
+ });
  it('uses curved row yaw in signed neck yaw and rejects invalid viewer height',()=>{
-  const {context,seat}=fixture();expect(calculateOptics(context,{...seat,yaw:0.2}).metrics.estimatedNeckYawDeg.value).toBeCloseTo(-0.2*180/Math.PI,7);
+  const {context,seat}=fixture();const angled={...seat,yaw:0.2},eye=viewerEyePosition(angled,VIEWER_PROFILES.averageAdult);
+  const expected=(Math.atan2(eye.x,eye.z)-0.2)*180/Math.PI;
+  expect(calculateOptics(context,angled).metrics.estimatedNeckYawDeg.value).toBeCloseTo(expected,7);
   expect(()=>calculateOptics({...context,viewer:{id:'bad',name:'bad',seatedEyeHeightM:NaN}},seat)).toThrow();
  });
 });

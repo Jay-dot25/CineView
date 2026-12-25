@@ -10,8 +10,8 @@ import EmbedApp from "@/components/embed/EmbedApp";
  * content script on the host page.
  */
 export const metadata: Metadata = {
-  title: "CineView 3D: live seat map",
-  description: "A real-time 3D view of the seat map you are looking at.",
+  title: "CineView 3D: seat map preview",
+  description: "An estimated 3D preview of a seat map.",
   robots: { index: false, follow: false },
 };
 

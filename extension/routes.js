@@ -78,6 +78,8 @@
       return false;
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    if (isDistrictHost(parsed.hostname) && parsed.protocol !== "https:") return false;
+    if (isLocalHost(parsed.hostname) && (parsed.protocol !== "http:" || parsed.hostname === "[::1]")) return false;
     return isSupportedSeatLayoutUrl(parsed);
   }
 

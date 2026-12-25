@@ -373,6 +373,8 @@ export default function CameraRig() {
     let targetFov = 45;
 
     if (m === "firstPerson" && seat) {
+      // Shared with optics: row-floor eye height plus a 0.22 m anatomical
+      // forward offset in the chair's screen-facing local direction.
       const eye = viewerEyePosition(seat, state.viewerProfile);
       targetPos.current.set(eye.x, eye.y, eye.z);
       const center = activeScreenCenter(screening.layout, state.screenScale, screening.spec?.screen);

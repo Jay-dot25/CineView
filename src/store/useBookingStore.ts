@@ -1,4 +1,7 @@
 import { create } from "zustand";
+import { reconciliationTrace as trace } from "@/lib/reconciliationTrace";
+// The isolated browser compilation tests intentionally omit Node ambient types.
+declare const process: {env: {NEXT_PUBLIC_CINEVIEW_TEST_TRACE?: string}};
 import type {
   AuditoriumGrid,
   CameraMode,
@@ -11,7 +14,7 @@ import type {
   Showtime,
   TicketData,
 } from "@/types";
-import { buildGridLayout, presetFromLayout, occupancyFor } from "@/config/theatreGeometry";
+import { buildGridLayout, presetFromLayout, occupancyFor, SYNTHETIC_STAGE } from "@/config/theatreGeometry";
 import { CURRENCY, getGrid, getMovie, getShowtime, getTheatre } from "@/data/vijayawadaData";
 import {
   findBestAvailable,
@@ -19,8 +22,9 @@ import {
   scaleScreenPreset,
   scoreAllSeats,
 } from "@/utils/seatScoring";
-import { postSeats, SeatApiError, type SeatSnapshot } from "@/lib/seatApi";
+import { postSeats, SeatApiError, orderSnapshot, getSnapshotOrder, getSnapshotEpoch, type SeatSnapshot } from "@/lib/seatApi";
 import { useAuthStore } from "@/store/useAuthStore";
+import { currentAuthEpoch } from '@/lib/authEpoch';
 import { VIEWER_PROFILES, type ViewerProfile } from "@/engine/viewing/optics";
 import { recommend as rankViewing, PROFILE_WEIGHTS, type RankedSeat, type RecommendationProfile, type Weights } from "@/engine/viewing/recommender";
 import { viewingContext } from "@/engine/viewing/context";
@@ -108,7 +112,10 @@ export function screeningFromGrid(
   const rawLayout = buildGridLayout(
     grid,
     showtime.id,
-    opts.occupancy ?? 0
+    opts.occupancy ?? 0,
+    { estimatedRiser: opts.embed ? grid.riserHeight : undefined,
+      firstRowSetback: opts.embed ? SYNTHETIC_STAGE.firstRowSetback : undefined,
+      screenBottom: opts.embed ? SYNTHETIC_STAGE.screenBottom : undefined }
   );
 
   // Externally scraped statuses win over the generated occupancy pattern: the
@@ -222,9 +229,11 @@ interface BookingState {
   activeOverlay:'none'|'accessibility'|'acoustics';
   accessibilityStandard:'ADA 2010';
   ownLockedSeatIds: string[];
+  ownHoldIds: Record<string,string>;
   lockExpiresAt: number | null;
   syncStatus: "connecting" | "connected" | "reconnecting";
-  booking: { phase: BookingPhase; ticket: TicketData | null; ids?: string[]; showtimeId?: string; expiresAtClient?: number; error?: string; uncertain?: boolean; key?: string; payment?: "approved" | "declined" };
+  snapshotVersions: Record<string, { revision: string; serverTime: number; snapshotTime?: string; order?: bigint }>;
+  booking: { phase: BookingPhase; ticket: TicketData | null; ids?: string[]; holdIds?: string[]; showtimeId?: string; expiresAtClient?: number; error?: string; uncertain?: boolean; key?: string; payment?: "approved" | "declined" };
 
   /* --- actions --------------------------------------------------------- */
   loadScreening: (showtimeId: string) => void;
@@ -319,8 +328,10 @@ export const useBookingStore = create<BookingState>((set, get) => ({
   activeOverlay:'none',
   accessibilityStandard:'ADA 2010',
   ownLockedSeatIds: [],
+  ownHoldIds: {},
   lockExpiresAt: null,
   syncStatus: "connecting",
+  snapshotVersions: {},
   booking: { phase: "idle", ticket: null },
 
   /**
@@ -348,7 +359,7 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       cameraMode: "aerial",
       screenScale: 1,
       recommendation: null,
-      ownLockedSeatIds: [], lockExpiresAt: null,
+      ownLockedSeatIds: [], ownHoldIds: {}, lockExpiresAt: null,
       booking: { phase: "idle", ticket: null },
     });
     // A new showtime is a new movie: resolve its matching trailer.
@@ -444,6 +455,7 @@ export const useBookingStore = create<BookingState>((set, get) => ({
       screenScale: keep ? current.screenScale : 1,
       recommendation: null,
       ownLockedSeatIds: keep ? current.ownLockedSeatIds : [],
+      ownHoldIds: keep ? current.ownHoldIds : {},
       lockExpiresAt: keep ? current.lockExpiresAt : null,
       booking: { phase: "idle", ticket: null },
     });
@@ -503,11 +515,31 @@ export const useBookingStore = create<BookingState>((set, get) => ({
 
   applySnapshot: (snapshot) => {
     const current = get();
-    if (current.showtimeId !== snapshot.showtimeId) return;
+    if (current.showtimeId !== snapshot.showtimeId) {trace('store.reject_showtime',{showtimeId:snapshot.showtimeId,revision:snapshot.revision});return;}
+    const epoch=getSnapshotEpoch(snapshot);if(epoch!==undefined && epoch!==currentAuthEpoch()){trace('store.reject_epoch',{showtimeId:snapshot.showtimeId,revision:snapshot.revision,epoch,currentEpoch:currentAuthEpoch()});return;}
+    const prior = Object.prototype.hasOwnProperty.call(current.snapshotVersions, snapshot.showtimeId)
+      ? current.snapshotVersions[snapshot.showtimeId] : undefined;
+    trace('store.before',{showtimeId:snapshot.showtimeId,revision:snapshot.revision,prior:prior?.revision});
+    if (snapshot.revision !== undefined) {
+      if (!/^(0|[1-9][0-9]*)$/.test(snapshot.revision) || snapshot.revision.length > 19) {trace('store.reject_invalid_revision',{showtimeId:snapshot.showtimeId});return;}
+      if (snapshot.snapshotTime !== undefined && !/^(0|[1-9][0-9]{0,18})$/.test(snapshot.snapshotTime)) {trace('store.reject_invalid_time',{showtimeId:snapshot.showtimeId,revision:snapshot.revision});return;}
+      // Network snapshots are ordered only after their serialized GET completes.
+      // Unmarked local callers are treated as immediately observed snapshots.
+      const order = getSnapshotOrder(snapshot) ?? getSnapshotOrder(orderSnapshot(snapshot))!;
+      if (prior && (BigInt(snapshot.revision) < BigInt(prior.revision) ||
+        (snapshot.revision === prior.revision && prior.order !== undefined && order < prior.order))) {trace('store.reject_stale',{showtimeId:snapshot.showtimeId,revision:snapshot.revision,prior:prior.revision});return;}
+      set({ snapshotVersions: { ...current.snapshotVersions, [snapshot.showtimeId]: { revision: snapshot.revision, serverTime: snapshot.serverTime, snapshotTime: snapshot.snapshotTime, order } } });
+    } else if (prior) {trace('store.reject_unversioned',{showtimeId:snapshot.showtimeId,prior:prior.revision});return;} // Never let an unversioned response overwrite versioned state.
     const ids = snapshot.ownLocks.map(x => x.seatId);
     const expiresAt = ids.length ? Date.now() + Math.max(0, Math.min(...snapshot.ownLocks.map(x => x.expiresAt)) - snapshot.serverTime) : null;
-    set({ ownLockedSeatIds: ids, lockExpiresAt: expiresAt });
+    set({ ownLockedSeatIds: ids, ownHoldIds: Object.fromEntries(snapshot.ownLocks.filter(x=>!!x.holdId).map(x=>[x.seatId,x.holdId!])), lockExpiresAt: expiresAt });
     get().setSeatsStatus(snapshot.seats);
+    if (typeof process !== 'undefined' && process.env.NEXT_PUBLIC_CINEVIEW_TEST_TRACE === '1') trace('store.applied',{showtimeId:snapshot.showtimeId,revision:get().snapshotVersions[snapshot.showtimeId]?.revision,available:Object.values(snapshot.seats).filter(s=>s==='available').length,locked:Object.values(snapshot.seats).filter(s=>s==='locked').length,booked:Object.values(snapshot.seats).filter(s=>s==='booked').length});
+    // Build-time opt-in for the isolated browser timing fixture only. The normal
+    // build leaves it disabled; diagnostics must never affect reconciliation.
+    if (typeof process !== 'undefined' && process.env.NEXT_PUBLIC_CINEVIEW_TEST_TRACE === '1' && typeof window !== 'undefined') {
+      try { (window as typeof window & {__cineviewTestSnapshotApplied?: (showtime:string, revision:string | undefined) => void}).__cineviewTestSnapshotApplied?.(snapshot.showtimeId, snapshot.revision); } catch { /* test observer is non-authoritative */ }
+    }
     // Ownership can change even when the seat status did not. Reconcile the
     // selection against the new ownership instead of relying on status diffs.
     const next = get();
@@ -524,7 +556,7 @@ export const useBookingStore = create<BookingState>((set, get) => ({
   resumeCheckout: () => {
     const s = get();
     if (!s.showtimeId || !s.ownLockedSeatIds.length || !s.lockExpiresAt || s.lockExpiresAt <= Date.now()) return;
-    set({ selectedSeatIds: [...s.ownLockedSeatIds], booking: { phase: "modal", ticket: null, ids: [...s.ownLockedSeatIds], showtimeId: s.showtimeId, expiresAtClient: s.lockExpiresAt, key: crypto.randomUUID() } });
+    set({ selectedSeatIds: [...s.ownLockedSeatIds], booking: { phase: "modal", ticket: null, ids: [...s.ownLockedSeatIds], holdIds: s.ownLockedSeatIds.map(id=>s.ownHoldIds[id]), showtimeId: s.showtimeId, expiresAtClient: s.lockExpiresAt, key: crypto.randomUUID() } });
   },
   setSyncStatus: (syncStatus) => set({syncStatus}),
 
@@ -800,7 +832,7 @@ export const useBookingStore = create<BookingState>((set, get) => ({
   },
   toggleCompare: () => set((s) => ({ compareOpen: !s.compareOpen })),
   setViewingEnabled: enabled => set({viewingEnabled:enabled}),
-  setViewerProfile: profile => { if(Number.isFinite(profile.seatedEyeHeightM) && profile.seatedEyeHeightM>=0.5 && profile.seatedEyeHeightM<=1.5) set({viewerProfile:{...profile}}); },
+  setViewerProfile: profile => { if(Number.isFinite(profile.seatedEyeHeightM) && profile.seatedEyeHeightM>=0.75 && profile.seatedEyeHeightM<=1.45) set({viewerProfile:{...profile}}); },
   setRecommendationProfileId: id => {if(Object.prototype.hasOwnProperty.call(PROFILE_WEIGHTS,id)) set({recommendationProfileId:id,customWeights:{}});},
   setCustomWeight: (key,value) => set(s=>{
     if(!Object.prototype.hasOwnProperty.call(PROFILE_WEIGHTS[s.recommendationProfileId],key) || !Number.isFinite(value) || value<0 || value>20) return {};
@@ -859,16 +891,19 @@ export const useBookingStore = create<BookingState>((set, get) => ({
     if (!showtimeId || !selectedSeatIds.length) return;
     if (get().ownLockedSeatIds.length) { get().resumeCheckout(); return; }
     const ids = [...selectedSeatIds];
+    const authEpoch=currentAuthEpoch();
     const pending = { phase:"locking" as const, ticket:null, ids, showtimeId, key:crypto.randomUUID() };
     set({booking:pending});
     try {
       const started = Date.now();
       const snapshot = await postSeats('lock', showtimeId, ids);
-      if (get().booking !== pending || get().showtimeId !== showtimeId) return;
+      if (authEpoch!==currentAuthEpoch() || get().booking !== pending || get().showtimeId !== showtimeId) return;
       get().applySnapshot(snapshot);
       const expiresAtClient = started + Math.max(0, Math.min(...snapshot.ownLocks.filter(x=>ids.includes(x.seatId)).map(x=>x.expiresAt)) - snapshot.serverTime);
       if (!Number.isFinite(expiresAtClient)) throw new Error('Missing hold expiry');
-      set({booking:{...pending,phase:'modal',expiresAtClient}});
+      const holdIds=ids.map(id=>snapshot.ownLocks.find(x=>x.seatId===id)?.holdId);
+      if (holdIds.some(id=>!id)) throw new Error('Missing hold identity');
+      set({booking:{...pending,phase:'modal',expiresAtClient,holdIds:holdIds as string[]}});
     } catch(error) {
       if (get().booking !== pending) return;
       set({booking:{...pending,phase:'error',error:error instanceof Error ? error.message : 'Unable to hold seats', uncertain:!(error instanceof SeatApiError) || error.uncertain}});
@@ -877,20 +912,20 @@ export const useBookingStore = create<BookingState>((set, get) => ({
   cancelBooking: async () => {
     const current = get().booking;
     if (current.phase !== 'modal' || !current.ids || !current.showtimeId) return;
-    const pending = {...current,phase:'processing' as const}; set({booking:pending});
+    const authEpoch=currentAuthEpoch();const pending = {...current,phase:'processing' as const}; set({booking:pending});
     try {
-      const snapshot = await postSeats('unlock',current.showtimeId,current.ids);
-      if (get().booking !== pending || get().showtimeId !== current.showtimeId) return;
+      const snapshot = await postSeats('unlock',current.showtimeId,current.ids,undefined,'approved',current.holdIds);
+      if (authEpoch!==currentAuthEpoch() || get().booking !== pending || get().showtimeId !== current.showtimeId) return;
       get().applySnapshot(snapshot); set({booking:{phase:'idle',ticket:null}});
     } catch(error) { if(get().booking===pending) set({booking:{...pending,phase:'error',error:error instanceof Error ? error.message : 'Unable to release hold',uncertain:true}}); }
   },
   confirmBooking: async (payment = 'approved') => {
     const {screening,booking} = get();
     if (!['modal','error'].includes(booking.phase) || !booking.ids?.length || !screening || !booking.showtimeId || !booking.key || !booking.expiresAtClient || Date.now()>=booking.expiresAtClient) return;
-    const ids = booking.ids; const pending = {...booking,payment,phase:'processing' as const}; set({booking:pending});
+    const authEpoch=currentAuthEpoch();const ids = booking.ids; const pending = {...booking,payment,phase:'processing' as const}; set({booking:pending});
     try {
       const snapshot = await postSeats('book', booking.showtimeId, ids, booking.key, payment);
-      if (get().booking !== pending || get().showtimeId !== booking.showtimeId) return;
+      if (authEpoch!==currentAuthEpoch() || get().booking !== pending || get().showtimeId !== booking.showtimeId) return;
       get().applySnapshot(snapshot);
       const sel = screening.seats.filter(s=>ids.includes(s.id)); const movie=getMovie(screening.showtime.movieId); const theatre=getTheatre(screening.showtime.theatreId);
       const ticket: TicketData={id:snapshot.bookingId!,movie:movie?.title ?? 'CineView',theatre:theatre?.name ?? 'CineView',screen:screening.showtime.screenName,format:screening.showtime.format,showtime:screening.showtime.time,date:screening.showtime.dateKey,seats:[...ids].sort(),tiers:Array.from(new Set(sel.map(s=>s.tierLabel))),subtotal:sel.reduce((sum,s)=>sum+s.price,0),currency:CURRENCY,issuedAt:Date.now()};
@@ -1000,3 +1035,15 @@ export function previewOccupancy(showtimeId: string): number {
   }
   return booked / Math.max(1, layout.seats.length);
 }
+
+// Remove account-scoped local state as soon as an auth transition starts.
+let observedAuthGeneration = useAuthStore.getState().generation;
+useAuthStore.subscribe(state => {
+  if (state.generation === observedAuthGeneration) return;
+  observedAuthGeneration = state.generation;
+  // A guest's unauthenticated seat selection and sign-in dialog are not owned
+  // by a previous account; preserve them so sign-in can continue checkout.
+  const booking = useBookingStore.getState().booking;
+  const guestSignIn = !state.user && booking.phase === 'auth';
+  useBookingStore.setState({ownLockedSeatIds:[],ownHoldIds:{},lockExpiresAt:null,...(guestSignIn ? {} : {selectedSeatIds:[],focusedSeatId:null,booking:{phase:'idle' as const,ticket:null}})});
+});

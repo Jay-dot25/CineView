@@ -7,6 +7,7 @@ const { useAuthStore } = h.load('store/useAuthStore.js');
 useAuthStore.setState({user:{id:'user-a',email:'a@example.com'},checked:true});
 const { scoreAllSeats, findBestAvailable } = h.load('utils/seatScoring.js');
 
+const watchdog = setTimeout(() => { console.error('stabilization test timed out'); process.exitCode = 1; }, 15000);
 (async () => {
   const show = SHOWTIMES[0].id;
   const screening = buildScreening(show);
@@ -23,13 +24,15 @@ const { scoreAllSeats, findBestAvailable } = h.load('utils/seatScoring.js');
   store.setState({ ownLockedSeatIds:[], showtimeId: show, screening, selectedSeatIds: [a], focusedSeatId: a, booking: {phase:'idle', ticket:null} });
   let resolveFetch;
   const oldFetch = global.fetch;
-  global.fetch = () => new Promise(resolve => { resolveFetch = resolve; });
+  global.fetch = (_url, opts) => opts?.method === 'POST'
+    ? new Promise(resolve => { resolveFetch = resolve; })
+    : Promise.resolve(new Response(JSON.stringify({showtimeId:show,seats:{[a]:'locked'},serverTime:Date.now(),ownLocks:[{seatId:a,holdId:'11111111-1111-4111-8111-111111111111',expiresAt:Date.now()+180000}]}), {status:200}));
   try {
     const operation = store.getState().openBooking();
     store.getState().setSeatsStatus({[a]: 'locked'});
     assert.deepEqual(store.getState().selectedSeatIds, [a], 'own lock during pending is retained');
     const now = Date.now();
-    resolveFetch(new Response(JSON.stringify({showtimeId: show, seats: {[a]:'locked'}, serverTime: now, ownLocks: [{seatId:a,expiresAt:now + 180000}]}), {status:200}));
+    resolveFetch(new Response(JSON.stringify({showtimeId: show, seats: {[a]:'locked'}, serverTime: now, ownLocks: [{seatId:a,holdId:'11111111-1111-4111-8111-111111111111',expiresAt:now + 180000}]}), {status:200}));
     await operation;
     assert.equal(store.getState().booking.phase, 'modal');
     assert.deepEqual(store.getState().booking.ids, [a]);
@@ -54,7 +57,7 @@ const { scoreAllSeats, findBestAvailable } = h.load('utils/seatScoring.js');
     await assert.rejects(postSeats('lock', show, [a]), e => e.uncertain === true);
     global.fetch = async () => new Response('not json', {status:200});
     await assert.rejects(postSeats('lock', show, [a]), e => e.uncertain === true);
-    global.fetch = async () => new Response(JSON.stringify({showtimeId:show, seats:{[a]:'locked'}, serverTime:Date.now(), ownLocks:[{seatId:a,expiresAt:Date.now()+180000}]}), {status:200});
+    global.fetch = async () => new Response(JSON.stringify({showtimeId:show, seats:{[a]:'locked'}, serverTime:Date.now(), ownLocks:[{seatId:a,holdId:'11111111-1111-4111-8111-111111111111',expiresAt:Date.now()+180000}]}), {status:200});
     await assert.rejects(postSeats('lock', show, [a,b]), e => e.uncertain === true);
     global.fetch = async () => new Response(JSON.stringify({error:'conflict'}), {status:409});
     await assert.rejects(postSeats('lock', show, [a]), e => e.uncertain === false);
@@ -87,7 +90,7 @@ const { scoreAllSeats, findBestAvailable } = h.load('utils/seatScoring.js');
   assert.ok(store.getState().selectedSeatIds.every(id => store.getState().screening.seats.find(s => s.id === id).status === 'available'));
   store.setState({screening,showtimeId:show,selectedSeatIds:[],ownLockedSeatIds:[],booking:{phase:'idle',ticket:null}});
   const now = Date.now();
-  store.getState().applySnapshot({showtimeId:show,seats:{[a]:'locked'},serverTime:now,ownLocks:[{seatId:a,expiresAt:now+180000}]});
+  store.getState().applySnapshot({showtimeId:show,seats:{[a]:'locked'},serverTime:now,ownLocks:[{seatId:a,holdId:'11111111-1111-4111-8111-111111111111',expiresAt:now+180000}]});
   assert.deepEqual(store.getState().selectedSeatIds,[a]);
   assert.deepEqual(store.getState().ownLockedSeatIds,[a]);
   store.getState().resumeCheckout();
@@ -96,4 +99,4 @@ const { scoreAllSeats, findBestAvailable } = h.load('utils/seatScoring.js');
   store.getState().applySnapshot({showtimeId:show,seats:{[a]:'locked'},serverTime:now,ownLocks:[]});
   assert.deepEqual(store.getState().selectedSeatIds,[], 'unchanged locked status must not preserve former ownership');
   console.log('stabilization: lock race, rehydration, errors, rescoring and recommendation passed');
-})().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => h.cleanup());
+})().catch(e => { console.error(e); process.exitCode = 1; }).finally(() => { clearTimeout(watchdog); h.cleanup(); });

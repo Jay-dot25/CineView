@@ -14,13 +14,19 @@ npm run dev
 # http://localhost:3000
 ```
 
-With no configuration, the server uses persistent local PGLite in `.data/pglite` and initializes schema and seed data on first database access. See `.env.example` and [deployment](docs/DEPLOYMENT.md) for optional PostgreSQL, production-mode secrets, Compose, and embed framing settings. `/api/health` reports database reachability without exposing credentials. The current environment has not run Docker/Compose or the Playwright browser suite.
+With no configuration, the server uses persistent local PGLite in `.data/pglite` and initializes schema and seed data on first database access. See `.env.example` and [deployment](docs/DEPLOYMENT.md) for optional PostgreSQL, production-mode secrets, Compose, and embed framing settings. `/api/health` reports database reachability without exposing credentials. Docker/Compose has not been validated in this environment. The website Playwright suite has run; an installed Chrome/Edge extension journey remains unverified.
+
+## Chrome / Edge extension demo
+
+The extension is an **experimental demo**, not a live-booking product. Start the app as above, then open `chrome://extensions` (Edge: `edge://extensions`), turn on Developer mode and choose **Load unpacked** with this repository's `extension/` folder. Reload already-open tabs. To try the synthetic local fixture, visit `http://localhost:3000/test/district-seatmap.html` and use the extension popup or page button. The default viewer is `http://localhost:3000/embed`; the standalone `/embed` sample and local fixtures use synthetic seat states and prices, not inventory.
+
+BookMyShow and HTTPS District seat-layout/selection routes are experimental adapter targets, not verified live integrations; other websites and unsupported page types are not supported. For an allowed live host, set `EMBED_ALLOWED_ORIGINS` to its exact trusted origin and restart the viewer. The geometry, recommendations and accessibility are modeled, availability and prices may be incomplete, and the booking website remains the authority for selection and payment. See [extension installation and limitations](extension/README.md) and [demo verification](docs/EXTENSION_DEMO_VERIFICATION.md). Loading the unpacked extension and its end-to-end journey still need validation in a supported Chrome/Edge environment.
 
 ## Experiences
 
 - **Consumer:** `/` and dated showtimes, `/auditoriums` for three modeled halls. Explore 2D or 3D, use the low-graphics fallback, inspect sightlines, simulate crowds, preview groups, and perform sandbox-only booking.
 - **Studio:** `/studio` maintains an isolated in-memory draft and baseline; edit a preset or local JSON, analyze and compare the model, run a bounded optimizer, and export JSON or printable HTML. Imported GLB/glTF/OBJ is a visual overlay, not analysis geometry. Studio state is lost on refresh.
-- **Embed:** `/embed` receives a seat layout from the Chrome extension. Same-origin framing works by default; a deployment must explicitly configure exact host origins using `EMBED_ALLOWED_ORIGINS` for cross-origin embedding. The current postMessage bridge does not authenticate message origins; see [security](docs/SECURITY.md) before allowing a host.
+- **Embed:** `/embed` receives a seat layout from the Chrome extension. Same-origin framing works by default; a deployment must explicitly configure exact host origins using `EMBED_ALLOWED_ORIGINS` for cross-origin embedding. The viewer bridge checks the configured parent origin and window, and the extension checks the viewer origin and frame source. The page-world capture bridge is forgeable by site scripts; see [extension security notes](extension/README.md) before trusting a host.
 
 ## Architecture
 

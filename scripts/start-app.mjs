@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 const port=process.env.PORT||'3000';
-const server=spawn(process.execPath,['node_modules/next/dist/bin/next','start','--hostname','0.0.0.0','--port',port],{stdio:'inherit',env:process.env});
+const server=spawn(process.execPath,['scripts/http-server.mjs','--hostname','0.0.0.0','--port',port],{stdio:'inherit',env:process.env});
 let stopped=false;
 server.on('exit',code=>{stopped=true;process.exit(code??1);});
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{server.kill(signal);});

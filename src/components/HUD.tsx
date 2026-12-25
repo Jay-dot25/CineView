@@ -18,8 +18,8 @@ export default function HUD({embed=false,embedCanApply=true,onApply}:{embed?:boo
       {canUndo && <button type="button" onClick={undo} className="px-1 text-xs text-slate-400 underline">Undo</button>}
       {summary.count>0 && <button type="button" onClick={clear} className="px-1 text-xs text-slate-400 underline">Clear</button>}
     </div>
-    {embed && !embedCanApply && <span role="status" className="text-[10px] text-amber-300">Waiting for BookMyShow confirmation</span>}
-    <span className="whitespace-nowrap text-sm font-semibold text-paper-50">₹{summary.subtotal}</span>
-    <button type="button" disabled={!summary.count || (embed && !embedCanApply)} onClick={()=>embed ? onApply?.() : void open()} className="shrink-0 rounded bg-crimson-600 px-3 py-2 text-xs font-semibold text-paper-50 disabled:opacity-50">{embed?'Apply to BookMyShow':'Confirm Seats'}</button>
+    {embed && !embedCanApply && <span role="status" className="text-[10px] text-amber-300">Waiting for the booking page to confirm</span>}
+    <span className="whitespace-nowrap text-sm font-semibold text-paper-50">{embed && summary.seats.some(seat=>seat.price<=0) ? "Price unavailable" : `₹${summary.subtotal}`}</span>
+    <button type="button" disabled={!summary.count || (embed && !embedCanApply)} onClick={()=>embed ? onApply?.() : void open()} className="shrink-0 rounded bg-crimson-600 px-3 py-2 text-xs font-semibold text-paper-50 disabled:opacity-50">{embed?'Return to booking site':'Confirm Seats'}</button>
   </div>;
 }

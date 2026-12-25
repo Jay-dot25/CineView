@@ -14,6 +14,14 @@ describe('viewing integration',()=>{
   const spec=AUDITORIUM_PRESETS['balcony-multiplex'], seats=generateSeatsFromSpec(spec),seat=seats.find(s=>s.y>0)!;
   for(const viewer of Object.values(VIEWER_PROFILES)) {const eye=viewerEyePosition(seat,viewer);expect(eye.y).toBe(seat.y+eyeHeightAboveFloor(viewer));expect(calculateOptics({spec,seats,occupancy:{},viewer},seat).eye).toEqual(eye);}
  });
+ it('keeps interactive viewer height within the slider limits',()=>{
+  const state=useBookingStore.getState();state.setViewerProfile(VIEWER_PROFILES.child);
+  state.setViewerProfile({id:'low',name:'low',seatedEyeHeightM:0.74});expect(useBookingStore.getState().viewerProfile.id).toBe('child');
+  state.setViewerProfile({id:'high',name:'high',seatedEyeHeightM:1.46});expect(useBookingStore.getState().viewerProfile.id).toBe('child');
+  state.setViewerProfile({id:'low',name:'low',seatedEyeHeightM:0.75});expect(useBookingStore.getState().viewerProfile.seatedEyeHeightM).toBe(0.75);
+  state.setViewerProfile({id:'high',name:'high',seatedEyeHeightM:1.45});expect(useBookingStore.getState().viewerProfile.seatedEyeHeightM).toBe(1.45);
+  state.setViewerProfile(VIEWER_PROFILES.averageAdult);
+ });
  it('dated grid context retains seat geometry and identifiers',()=>{
   const screening=buildScreening(SHOWTIMES[0].id)!;const {context,estimated}=viewingContext(screening,VIEWER_PROFILES.averageAdult);expect(estimated).toBe(true);
   const generated=generateSeatsFromSpec(context.spec);expect(generated.map(s=>[s.id,s.x,s.y,s.z])).toEqual(screening.seats.map(s=>[s.id,s.x,s.y,s.z]));expect(recommend(context).length).toBeGreaterThan(0);

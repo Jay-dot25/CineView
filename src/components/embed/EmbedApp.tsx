@@ -10,6 +10,7 @@ import { trustedParentOrigin } from "@/embed/security";
 import { screeningFromPayload, screenIdentity } from "@/embed/embedScreening";
 import {
   isLoadLayoutMessage,
+  embedLayoutError,
   isEmbedLayoutPayload,
   MSG_ACK,
   MSG_READY,
@@ -53,6 +54,7 @@ export default function EmbedApp({allowedOrigins}:{allowedOrigins:string[]}) {
   const [hostSelected, setHostSelected] = useState<string[]>([]);
   const [payload, setPayload] = useState<EmbedLayoutPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const buildError = useRef<string | null>(null);
   /** True when the geometry came from the saved layout cache. */
   const [fromCache, setFromCache] = useState(false);
   /** Set after a Re-scan, so the badge can say the geometry is fresh. */
@@ -92,9 +94,11 @@ export default function EmbedApp({allowedOrigins}:{allowedOrigins:string[]}) {
       try {
         const built = screeningFromPayload(next);
         if (built.seats.length === 0) {
-          setError("That seat map had no seats in it.");
+          buildError.current = "That seat map had no seats in it.";
+          setError(buildError.current);
           return false;
         }
+        buildError.current = null;
         setError(null);
         setPayload(next);
         setFromCache(opts.cached === true);
@@ -139,16 +143,13 @@ export default function EmbedApp({allowedOrigins}:{allowedOrigins:string[]}) {
           }
           pendingConfirmRef.current = null;
           if (!confirmed) {
-            setToast("Previewing in 3D — select on BookMyShow if needed");
+            setToast("Previewing in 3D — verify your selection on the booking site");
           }
         }
         return true;
       } catch (e) {
-        setError(
-          e instanceof Error
-            ? `Could not read the seat map: ${e.message}`
-            : "Could not read the seat map."
-        );
+        buildError.current = e instanceof Error ? `Could not read the seat map: ${e.message}` : "Could not read the seat map.";
+        setError(buildError.current);
         return false;
       }
     },
@@ -174,7 +175,7 @@ export default function EmbedApp({allowedOrigins}:{allowedOrigins:string[]}) {
           rescan: meta.rescan === true,
           cached: meta.layoutSource === "cached",
         })) {
-          window.parent.postMessage({type:"CINEVIEW_ERROR",error:"Unable to build this seat map."},parentOrigin.current);
+          window.parent.postMessage({type:"CINEVIEW_ERROR",error:buildError.current ?? "Unable to build this seat map."},parentOrigin.current);
           return;
         }
         /* Acknowledge, so the host stops its retry loop and can clear its
@@ -185,8 +186,9 @@ export default function EmbedApp({allowedOrigins}:{allowedOrigins:string[]}) {
       }
 
       if (type === "CINEVIEW_LOAD_LAYOUT") {
-        setError("Invalid or unsupported seat-map layout.");
-        window.parent.postMessage({type:"CINEVIEW_ERROR",error:"Invalid or unsupported seat-map layout."},parentOrigin.current);
+        const reason = embedLayoutError((data as {payload?:unknown}).payload) ?? "Invalid or unsupported seat-map layout.";
+        setError(reason);
+        window.parent.postMessage({type:"CINEVIEW_ERROR",error:reason},parentOrigin.current);
         return;
       }
 
@@ -281,7 +283,7 @@ export default function EmbedApp({allowedOrigins}:{allowedOrigins:string[]}) {
         const raw = window.location.hash.slice(8);
         if (raw.length > 300000) throw new Error("Snapshot is too large");
         const parsed: unknown = JSON.parse(decodeURIComponent(raw));
-        if (!isEmbedLayoutPayload(parsed)) throw new Error("Invalid layout snapshot");
+        if (!isEmbedLayoutPayload(parsed)) throw new Error(embedLayoutError(parsed) ?? "Invalid layout snapshot");
         apply(parsed);
       } catch (e) { setError(e instanceof Error ? e.message : "Invalid layout snapshot"); }
       return;
@@ -300,7 +302,7 @@ export default function EmbedApp({allowedOrigins}:{allowedOrigins:string[]}) {
   }, []);
 
   const layout = screening?.layout ?? null;
-  const embedCanApply = connected && selectedIds.length === hostSelected.length && selectedIds.every(id=>hostSelected.includes(id));
+  const embedCanApply = !error && connected && selectedIds.length === hostSelected.length && selectedIds.every(id=>hostSelected.includes(id));
 
   /* The BMS theatre line arrives as `Venue | Date | Time`. The venue is the
      subtitle; the schedule suffix belongs to the header, not glued onto the
@@ -355,10 +357,11 @@ export default function EmbedApp({allowedOrigins}:{allowedOrigins:string[]}) {
         screenLabel="Screen this way"
         actions={
           <>
+            {error && <span role="alert" className="text-xs text-red-300">{error}</span>}
             {fromCache && !rescanned && (
               <span
                 className="hidden border border-ink-600 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-slate-400 sm:inline"
-                title="Geometry loaded from the saved layout cache. Seat status is live."
+                title="Geometry loaded from the saved layout cache. Verify seat status on the booking site."
               >
                 Saved layout
               </span>
@@ -449,8 +452,8 @@ const DEMO_LAYOUT: EmbedLayoutPayload = (() => {
     });
   });
   return {
-    movieTitle: "Live seat map (sample)",
-    theatreInfo: "Capital Cinemas, Vijayawada · Sample screen",
+    movieTitle: "Illustrative sample · not live",
+    theatreInfo: "Example auditorium · synthetic seat states and prices",
     screenPosition: "bottom",
     screenName: "Demo screen",
     tiers: [

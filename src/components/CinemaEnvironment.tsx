@@ -6,6 +6,9 @@ import { scaledScreen } from "@/config/theatreGeometry";
 import { UNIC } from "@/config/theatreConfig";
 import { useBookingStore } from "@/store/useBookingStore";
 import SpecEnvironment from "./SpecEnvironment";
+import Proscenium from "./Proscenium";
+import { isConstrainedRenderer, useSurfaceMaps } from "@/components/viewer/surfaceMaps";
+import { useThree } from "@react-three/fiber";
 
 /**
  * ---------------------------------------------------------------------------
@@ -39,6 +42,9 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
   mode: ReturnType<typeof useBookingStore.getState>["cameraMode"];
   screenScale: number;
 }) {
+  const constrained = isConstrainedRenderer(useThree((state) => state.gl));
+  const carpet = useSurfaceMaps("carpet");
+  const acoustic = useSurfaceMaps("acoustic");
   const layout = screening.layout;
   const grid = screening.grid;
   const screen = scaledScreen(layout, screenScale);
@@ -133,14 +139,13 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
       {/* ---------------------------------------------------------------- */}
       {/* Global fill — dark-cinema levels                                 */}
       {/* ---------------------------------------------------------------- */}
-      {/* House lights are *down*: near-black, dark-blue tinted, and never
-          above 0.06. The screen is the light in this room. */}
+      {/* Low architectural fill keeps upholstery readable without changing the scene geometry. */}
       <ambientLight
-        intensity={surveyMode ? 0.24 : 0.19}
+        intensity={surveyMode ? 0.85 : 0.4}
         color="#9cabbf"
       />
       <hemisphereLight
-        intensity={surveyMode ? 0.28 : 0.22}
+        intensity={surveyMode ? 0.55 : 0.34}
         color="#aab9cc"
         groundColor="#30241f"
       />
@@ -153,14 +158,14 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
           <pointLight
             position={[0, ceiling * 0.82, layout.zMin + layout.depth * 0.32]}
             color="#ffd9ab"
-            intensity={0.45}
+            intensity={16}
             distance={layout.depth * 1.1}
             decay={2}
           />
           <pointLight
             position={[0, ceiling * 0.82, layout.zMin + layout.depth * 0.72]}
             color="#ffd2a0"
-            intensity={0.4}
+            intensity={12}
             distance={layout.depth * 1.1}
             decay={2}
           />
@@ -178,6 +183,11 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
           ))}
         </>
       )}
+
+      {/* One bounded shadow source; no geometry or camera changes. */}
+      {!constrained && <directionalLight position={[-layout.width * 0.25, ceiling, layout.centerZ + layout.depth * 0.3]} intensity={0.32} color="#f4dfc8" castShadow shadow-mapSize={[512, 512]} shadow-camera-left={-layout.width * 0.65} shadow-camera-right={layout.width * 0.65} shadow-camera-top={layout.depth * 0.65} shadow-camera-bottom={-layout.depth * 0.65} shadow-camera-far={layout.depth * 3} shadow-bias={-0.0002} shadow-normalBias={0.025} shadow-radius={2} />}
+      {/* A soft graze keeps the acoustic side panels legible in Seat View. */}
+      {[-1,1].map(side=><pointLight key={`side-fill-${side}`} position={[side*(halfW-0.8),ceiling*0.55,layout.centerZ]} intensity={8} distance={Math.max(8,layout.depth*0.75)} decay={2} color="#d2b3a2"/>)}
 
       {/* ---------------------------------------------------------------- */}
       {/* Screen bounce — the primary light source                         */}
@@ -209,7 +219,7 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
         receiveShadow
       >
         <planeGeometry args={[layout.width + 1.2, layout.depth + 1.2]} />
-        <meshStandardMaterial color="#101319" roughness={1} envMapIntensity={0.08} />
+        <meshStandardMaterial color="#1a1b20" roughness={1} envMapIntensity={0.08} {...carpet} />
       </mesh>
 
       {/* ---------------------------------------------------------------- */}
@@ -219,7 +229,7 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
         <group key={t.key}>
           <mesh position={[t.centerX, t.centerY, t.z]} receiveShadow castShadow>
             <boxGeometry args={[Math.max(0.4, t.width), t.height, t.depth]} />
-            <meshStandardMaterial color={t.color} roughness={0.98} />
+            <meshStandardMaterial color={t.color === "#0e1116" ? "#202025" : "#2c272a"} roughness={0.98} {...carpet} />
           </mesh>
           {/* nosing trim on the step edge */}
           <mesh
@@ -231,7 +241,7 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
             receiveShadow
           >
             <boxGeometry args={[Math.max(0.4, t.width), 0.024, 0.05]} />
-            <meshStandardMaterial color="#252a33" roughness={0.85} />
+            <meshStandardMaterial color="#303139" roughness={0.85} />
           </mesh>
         </group>
       ))}
@@ -247,8 +257,9 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
         >
           <planeGeometry args={[w.width, w.depth]} />
           <meshStandardMaterial
-            color="#101319"
+            color="#201f24"
             roughness={1}
+            {...carpet}
             polygonOffset
             polygonOffsetFactor={-2}
           />
@@ -299,7 +310,7 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
                   <group key={i}>
                     <mesh position={[win.x, prevPlat + (i + 1) * delta * 0.5, zc]} castShadow>
                       <boxGeometry args={[win.width, (i + 1) * delta, d]} />
-                      <meshStandardMaterial color="#1a1e25" roughness={0.96} />
+                      <meshStandardMaterial color="#222328" roughness={0.96} />
                     </mesh>
                     <mesh position={[win.x, top - 0.007, zc - d / 2 + 0.014]}>
                       <boxGeometry args={[win.width - 0.1, 0.012, 0.02]} />
@@ -341,7 +352,7 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
               receiveShadow
             >
               <boxGeometry args={[0.5, ceiling, layout.depth]} />
-              <meshStandardMaterial color="#0d0f14" roughness={0.94} envMapIntensity={0.08} />
+              <meshStandardMaterial color="#24232b" roughness={0.94} envMapIntensity={0.08} />
             </mesh>
 
             {panels
@@ -354,8 +365,8 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
                 >
                   <boxGeometry args={[0.06, ceiling * 0.72, 1.9]} />
                   <meshStandardMaterial
-                    color={i % 2 === 0 ? "#1b1e26" : "#191c23"}
-                    roughness={0.82}
+                    color={i % 2 === 0 ? "#3b383d" : "#323139"}
+                    roughness={0.95} {...acoustic}
                   />
                 </mesh>
               ))}
@@ -445,6 +456,9 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
       {/* ---------------------------------------------------------------- */}
       {showCeiling && (
         <>
+          {[-1,1].map(side=><mesh key={`cove-${side}`} position={[side*(halfW-0.45),ceilAt(layout.centerZ)-0.12,layout.centerZ]} rotation={[-Math.atan(ceilSlope),0,0]}>
+            <boxGeometry args={[0.035,0.025,layout.depth-1]}/><meshStandardMaterial color="#82634e" emissive="#b18466" emissiveIntensity={0.28} toneMapped={false}/>
+          </mesh>)}
           {/* Sloped acoustic ceiling: ceilFront at the screen wall rising to
               ceilRear over the back of the house — the UNIC envelope plane. */}
           <mesh
@@ -452,7 +466,7 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
             position={[0, (ceilFront + ceilRear) / 2, layout.centerZ]}
           >
             <planeGeometry args={[layout.width + 1.6, layout.depth + 1.2]} />
-            <meshStandardMaterial color="#0a0c10" roughness={0.7} side={2} envMapIntensity={0.08} />
+            <meshStandardMaterial color="#0a0c10" roughness={0.95} {...acoustic} side={2} envMapIntensity={0.08} />
           </mesh>
           <pointLight
             position={[
@@ -488,26 +502,7 @@ function CinemaEnvironmentScene({ screening, mode, screenScale }: {
         <boxGeometry args={[layout.width + 1.6, ceiling, 0.5]} />
         <meshStandardMaterial color="#080a0f" roughness={0.96} envMapIntensity={0.08} />
       </mesh>
-      {/* Stage masking: dark matte acoustic velvet under the screen — the
-          old glowing yellow bar is gone. Only a whisper of the picture's
-          light catches the top edge of the stage. */}
-      <mesh
-        position={[0, layout.screenBottom - 0.3, layout.screenZ + 0.1]}
-      >
-        <boxGeometry args={[screen.width + 2, 0.1, 0.45]} />
-        <meshStandardMaterial color="#0b0c10" roughness={0.98} metalness={0} />
-      </mesh>
-      <mesh
-        position={[0, layout.screenBottom - 0.245, layout.screenZ + 0.12]}
-      >
-        <boxGeometry args={[screen.width + 1.7, 0.014, 0.4]} />
-        <meshStandardMaterial
-          color="#16202c"
-          emissive="#8fb7e8"
-          emissiveIntensity={0.12}
-          roughness={0.92}
-        />
-      </mesh>
+      <Proscenium width={layout.width} height={ceiling} screenWidth={screen.width} screenBottom={screen.bottom} screenZ={layout.screenZ} firstRowFrontZ={Math.min(...seatSlotsAll.map(slot=>slot.z-slot.depth/2))}/>
     </group>
   );
 }

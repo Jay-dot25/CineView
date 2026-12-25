@@ -184,7 +184,7 @@ function addSeat(konva, layer, opts) {
       curPrice: opts.price,
       seatId: opts.seatId,
       seatType: opts.seatType || (opts.status === "booked" ? "booked" : "available"),
-      seatStatus: opts.status === "booked" ? 2 : 1,
+      seatStatus: opts.status === "booked" ? 2 : opts.status === "selected" ? 1 : 0,
     },
   });
   const rect = new konva.Node("Rect", {
@@ -428,6 +428,8 @@ console.log("CCTL: the room as Konva holds it");
 
   console.log("\nCCTL: click-back goes through the exact group");
   const target = built.seats.filter((s) => s.row === "G" && s.label === "9")[0];
+  target.group.attrs.seatObj.seatStatus = 0;
+  target.group.attrs.seatObj.seatType = "available";
   target.group.onFire = (type) => {
     if (type === "click") {
       // The page's handler: it repaints the seat green and flips its record.
@@ -447,11 +449,11 @@ console.log("CCTL: the room as Konva holds it");
     .filter((r) => r.rowLabel === "G")[0]
     .seats.filter((s) => s.label === "9")[0];
   check("the seat reads back as selected", g9.status === "selected", g9.status);
-  check("its id is the page's seat id", g9.id === "G-9" && g9.domKey === "CCTL:G:9", [g9.id, g9.domKey]);
+  check("its id is the page's seat id", g9.id === "CCTL:G:9" && g9.domKey === "CCTL:G:9", [g9.id, g9.domKey]);
   check("the layout carries a konva click action",
-    after.seatActions["G-9"] && after.seatActions["G-9"].kind === "konva",
-    after.seatActions["G-9"]);
-  check("the action names the exact seat id", after.seatActions["G-9"].seatId === "CCTL:G:9");
+    after.seatActions["CCTL:G:9"] && after.seatActions["CCTL:G:9"].kind === "konva",
+    after.seatActions["CCTL:G:9"]);
+  check("the action names the exact seat id", after.seatActions["CCTL:G:9"].seatId === "CCTL:G:9");
   check("only that seat changed",
     after.diagnostics.status.selected === 1, after.diagnostics.status.selected);
 
@@ -545,7 +547,7 @@ console.log("\nCPVJ: right-to-left numbering and green picks");
   check("G keeps its aisle between 4 and 3", /,4,3,/.test("," + labelsOf("G").join(",") + ","), labelsOf("G"));
   check("M runs 13 down to 1", labelsOf("M")[0] === "13" && labelsOf("M")[12] === "1", labelsOf("M"));
   check("L runs 17 down to 1", labelsOf("L")[0] === "17" && labelsOf("L")[16] === "1", labelsOf("L"));
-  check("the ids are the printed labels", byRow.get("G").seats[0].id === "G-20", byRow.get("G").seats[0].id);
+  check("the ids are the printed labels", byRow.get("G").seats[0].id === "CPVJ:G:20", byRow.get("G").seats[0].id);
   check("the dom keys are the page's own seat ids",
     byRow.get("G").seats[0].domKey === "CPVJ:G:20", byRow.get("G").seats[0].domKey);
 
@@ -891,7 +893,7 @@ console.log("\nlive: 274 seat records with live handlers must become 274 seats")
             displaySeatNumber: label,
             curPrice: spec.label.charCodeAt(0) % 2 ? 345 : 227,
             seatType: "available",
-            seatStatus: 1,
+            seatStatus: 0,
             onClick: function (e) {
               e.cancelBubble = true;
             },
@@ -1029,9 +1031,13 @@ console.log("\ninjection: a second copy of the hook is a no-op");
     if (data && data.type === "cineview:bms-capture-response") replies++;
   };
   win.addEventListener("message", onReply);
-  win.postMessage({ type: "cineview:bms-capture-request", requestId: "t1" }, "*");
-  setImmediate(() => {
+  const post = win.postMessage.bind(win);
+  win.postMessage = (data, target) => { if (data && data.type === "cineview:bms-capture-response" && data.requestId === "t1") replies++; return post(data,target); };
+  win.dispatchEvent(new win.MessageEvent("message", {data:{ type: "CINEVIEW_SCAN_KONVA", requestId: "t1" },source:win}));
+  win.postMessage = post;
+  setTimeout(() => {
     win.removeEventListener("message", onReply);
+    check("the MAIN-world scan responds to the Konva request", replies >= 1, replies);
 
     console.log("\nhandshake: the content script waits for the reply, it does not spin");
     const dom = new JSDOM(
@@ -1074,7 +1080,7 @@ console.log("\ninjection: a second copy of the hook is a no-op");
     };
     w2.addEventListener("message", (event) => {
       const data = event && event.data;
-      if (!data || data.type !== "cineview:bms-capture-request") return;
+      if (!data || data.type !== "CINEVIEW_SCAN_KONVA") return;
       requests++;
       if (muted) return;
       // The hook appears only after the content script injects it.

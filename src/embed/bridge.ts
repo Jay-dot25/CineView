@@ -154,25 +154,35 @@ export function isLoadLayoutMessage(data: unknown): data is LoadLayoutMessage {
 }
 
 /** Bound and validate untrusted live/snapshot input before allocating a grid. */
-export function isEmbedLayoutPayload(value: unknown): value is EmbedLayoutPayload {
-  if (!value || typeof value !== 'object') return false;
+export function embedLayoutError(value: unknown): string | null {
+  if (!value || typeof value !== 'object') return 'Layout must be an object.';
   const p = value as Partial<EmbedLayoutPayload>;
   const str = (v:unknown, max=300) => typeof v === 'string' && v.length <= max;
   if (!str(p.movieTitle) || !str(p.theatreInfo,1000) || (p.screenPosition !== 'top' && p.screenPosition !== 'bottom') ||
       (p.screenName !== undefined && !str(p.screenName)) || (p.sourceUrl !== undefined && !str(p.sourceUrl,2048)) ||
-      !Array.isArray(p.rows) || p.rows.length < 1 || p.rows.length > 100 || !Array.isArray(p.tiers) || p.tiers.length > 100) return false;
-  if (!p.tiers.every(t => t && str(t.name) && Number.isFinite(t.price) && t.price >= 0 && Array.isArray(t.rowLabels) && t.rowLabels.length <= 100 && t.rowLabels.every(r=>str(r,40)))) return false;
+      !Array.isArray(p.rows) || p.rows.length < 1 || p.rows.length > 100 || !Array.isArray(p.tiers) || p.tiers.length > 100) return 'Invalid layout metadata, screen position, rows, or tiers.';
+  if (!p.tiers.every(t => t && str(t.name) && Number.isFinite(t.price) && t.price >= 0 && Array.isArray(t.rowLabels) && t.rowLabels.length <= 100 && t.rowLabels.every(r=>str(r,40)))) return 'Invalid tier name, price, or row labels.';
   const ids = new Set<string>(), rows = new Set<string>(), indices = new Set<number>();
   let count = 0;
   for (const row of p.rows) {
-    if (!row || !str(row.rowLabel,40) || !row.rowLabel || rows.has(row.rowLabel) || !Number.isInteger(row.rowIndex) || row.rowIndex < 0 || row.rowIndex >= 100 || indices.has(row.rowIndex) || typeof row.hasCrossAisleBefore !== 'boolean' || !str(row.tierName) || !Number.isFinite(row.price) || row.price < 0 || !Array.isArray(row.seats) || row.seats.length > 160) return false;
+    if (!row || !str(row.rowLabel,40) || !row.rowLabel || rows.has(row.rowLabel) || !Number.isInteger(row.rowIndex) || row.rowIndex < 0 || row.rowIndex >= 100 || indices.has(row.rowIndex) || typeof row.hasCrossAisleBefore !== 'boolean' || !str(row.tierName) || !Number.isFinite(row.price) || row.price < 0 || !Array.isArray(row.seats) || row.seats.length > 160) return `Invalid or duplicate row: ${String(row?.rowLabel ?? '(missing)')}.`;
     rows.add(row.rowLabel); indices.add(row.rowIndex);
     const columns = new Set<number>();
     for (const seat of row.seats) {
-      if (!seat || !str(seat.id,100) || !seat.id || ids.has(seat.id) || !str(seat.label,40) || !seat.label || !str(seat.domKey,300) || !Number.isInteger(seat.colIndex) || seat.colIndex < 0 || seat.colIndex >= 160 || columns.has(seat.colIndex) || !['available','selected','booked'].includes(seat.status)) return false;
+      if (!seat || !str(seat.id,100) || !seat.id) return `Invalid seat ID in row ${row.rowLabel}.`;
+      if (ids.has(seat.id)) return `Duplicate seat ID ${seat.id} in row ${row.rowLabel}.`;
+      if (!str(seat.label,40) || !seat.label) return `Invalid label for seat ${seat.id}.`;
+      if (!str(seat.domKey,300)) return `Invalid host key for seat ${seat.id}.`;
+      if (!Number.isInteger(seat.colIndex) || seat.colIndex < 0 || seat.colIndex >= 160) return `Invalid column for seat ${seat.id}: expected 0–159.`;
+      if (columns.has(seat.colIndex)) return `Duplicate column ${seat.colIndex} in row ${row.rowLabel}.`;
+      if (!['available','selected','booked'].includes(seat.status)) return `Invalid status for seat ${seat.id}.`;
       ids.add(seat.id); columns.add(seat.colIndex); count++;
-      if (count > 5000) return false;
+      if (count > 5000) return 'Layout exceeds 5000 seats.';
     }
   }
-  return count > 0;
+  return count > 0 ? null : 'Layout contains no seats.';
+}
+
+export function isEmbedLayoutPayload(value: unknown): value is EmbedLayoutPayload {
+  return embedLayoutError(value) === null;
 }

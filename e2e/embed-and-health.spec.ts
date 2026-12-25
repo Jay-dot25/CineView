@@ -9,3 +9,13 @@ test('mobile 2D map exposes accessible seat controls',async({page})=>{
  const toggle=controls.getByRole('button',{name:'Enable 3D',exact:true}),proceed=page.getByLabel('Selected seats',{exact:true}).getByRole('button',{name:'Confirm Seats',exact:true});
  await expect(proceed).toBeVisible();const a=await toggle.boundingBox(),b=await proceed.boundingBox();expect(a).not.toBeNull();expect(b).not.toBeNull();expect(a!.y+a!.height).toBeLessThanOrEqual(b!.y);
 });
+test('snapshot viewer labels modeled data and unavailable prices',async({page})=>{
+ const payload={movieTitle:'Snapshot test',theatreInfo:'Synthetic fixture',screenPosition:'bottom',tiers:[{name:'Standard',price:0,rowLabels:['A']}],rows:[{rowLabel:'A',rowIndex:0,hasCrossAisleBefore:false,tierName:'Standard',price:0,seats:[{id:'A-1',label:'1',colIndex:0,status:'available',domKey:'a1'},{id:'A-2',label:'2',colIndex:1,status:'available',domKey:'a2'}]}]};
+ await page.addInitScript(()=>localStorage.setItem('cineview.lowGraphics','1'));
+ await page.goto('/embed#layout='+encodeURIComponent(JSON.stringify(payload)));
+ await expect(page.getByText('Layout and viewing scores are estimates.',{exact:false})).toBeVisible();
+ const controls=page.getByLabel('Viewer controls');await controls.getByRole('button',{name:'2D Map',exact:true}).click();
+ const seat=page.getByRole('region',{name:'2D seat map'}).getByRole('button',{name:/Seat A-1.*price unavailable/i});await expect(seat).toBeVisible();await seat.click();
+ await expect(page.getByLabel('Selected seats',{exact:true}).getByText('Price unavailable')).toBeVisible();
+ await controls.getByRole('button',{name:'Details & tools'}).click();await page.getByRole('tab',{name:'Analysis'}).click();await page.locator('summary').filter({hasText:'Experience Intelligence'}).click();await expect(page.getByText(/Budget filtering is disabled/)).toBeVisible();await expect(page.getByLabel('Max total ₹')).toBeDisabled();
+});

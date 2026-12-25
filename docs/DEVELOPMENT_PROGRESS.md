@@ -1,3 +1,63 @@
+# Multi-instance milestone — transactional foundation only
+
+**Status: PARTIALLY COMPLETE; not ready for multi-instance production.** Historical entries below describe earlier stages. Existing uncommitted work was preserved.
+
+Added `inventory_revisions` and `inventory_outbox` through Drizzle migration `0001_inventory_outbox`. Successful hold, release, confirmation and cancellation transactions atomically increment the showtime-scoped revision and insert one UUID-identified, empty-payload event; replayed idempotency keys do not create another event. The PostgreSQL `test:outbox` suite uses two pools to verify concurrent revisions, payment rollback, duplicate confirmation, privacy payload and an injected outbox-insert failure that rolls back the hold and revision. Existing local post-commit hub notification remains unchanged.
+
+No outbox publisher or durable delivery has been implemented. Hold expiry occurs as a function of database time without a mutation/event; the read snapshot is also multi-query READ COMMITTED. Therefore these revisions are not a complete inventory history and must not be exposed as a client reconciliation baseline yet. Publisher leasing/retry, durable per-instance cursors, consistent snapshots, expiry strategy, LISTEN/NOTIFY, client gap handling, distributed rate limits, operational metrics and retention remain open. Pending rows currently accumulate without bound: **do not deploy this intermediate stage as production infrastructure**. See `docs/DISTRIBUTED_SYNC_PLAN.md` for the design decisions required before delivery.
+
+Sequential verification on this stage: typecheck passed; lint passed with zero warnings; `npm test` passed (22 Vitest files, 128 tests, plus logic tests); build passed; production API integration passed; PostgreSQL booking, new outbox and two-process HTTP/SSE integration tests passed against PostgreSQL 17.12. The two-process test continues to show no immediate cross-instance SSE and later heartbeat convergence. `npm run test:e2e -- --config /tmp/cineview-playwright.config.cjs` passed 5 tests using fallback Chromium 158 and software SwiftShader; Playwright's pinned browser was unavailable. Viewer diagnostics included an unauthenticated 401, a 404 and a network-blocked sample trailer. Docker, hosted CI, real deployment proxy and real provider workflows were not tested. No outbox/SSE performance or reliability load measurement was performed.
+
+---
+
+# Development progress — Phase 0 security and verification follow-up
+
+**Current status: PARTIALLY COMPLETE.** Earlier entries below are historical. Preserve their clock and PostgreSQL tests; no real payment was integrated.
+
+- The limiter now ignores arbitrary forwarded IPs by default. The opt-in `CINEVIEW_TRUST_EDGE_CLIENT_IP=1` accepts only a validated single `X-CineView-Client-IP`; the edge must replace the header and block direct access. With no opt-in all clients share the `unknown` bucket. `test/engine/rateLimit.test.ts` exercises spoofing, malformed IPs, reset and trusted-edge behavior. No real proxy or shared distributed limiter was tested or implemented.
+- Reviewed auth cookies, Origin checks, CSP and extension boundaries. Same-page extension messages remain forgeable; no claim of authenticated page-world commands. CSP remains unchanged. See `docs/SECURITY.md` and `docs/DEPENDENCY_AUDIT.md`.
+- Audit before and after: 13 entries (3 critical, 4 high, 6 moderate). No dependency was changed or suppressed. `npm ls --all` exited 1: installed `@types/node@20.16.10` does not meet Vite's optional peer requirement `^20.19.0 || >=22.12.0`; `npm outdated` exited 1. Major upgrades require explicit approval.
+- Added a two-process, shared-PostgreSQL test (`test:multi-instance`). Concurrent same-seat and overlapping-group requests had one winner; other-user and guest views did not disclose hold ownership. Cross-instance SSE did not deliver immediately; heartbeat eventually converged and a restarted instance sent a fresh snapshot. This does not verify durable delivery, publisher failure/retry, out-of-order events, gap detection, database outage or multiple-process migrations.
+- No outbox, revisions, retries, durable dispatcher or gap recovery were implemented. `docs/DISTRIBUTED_SYNC_PLAN.md` remains a design only. Do not claim distributed synchronization complete.
+
+### Actual verification
+
+Sequential baseline and post-change checks: typecheck passed; lint passed with zero warnings; logic and engine tests passed (post-change 22 Vitest files / 128 tests); build passed; production API sandbox test passed; real PostgreSQL 17.12 booking test passed; two-process PostgreSQL test passed. A Zustand deprecation warning remains in test output.
+
+Playwright's normal `npx playwright install chromium` failed with `ECONNRESET` to `cdn.playwright.dev`. A separate npm-registry-hosted Chromium 158.0.8127.0 and bundled SwiftShader/system libraries in `/tmp` were used with a temporary Playwright configuration; all five actual-browser specs passed. This differs from Playwright's pinned Chromium 161. The new viewer test confirms a WebGL canvas and 2D selection persists when switching tabs, not 3D mesh picking. In that test browser diagnostics recorded an unauthenticated 401, a 404, and failure loading the external sample trailer (`net::ERR_CONNECTION_CLOSED`); trailer playback was not verified. Browser test coverage of ownership, expiry countdown, two-user conflicts and real BMS remains incomplete. Docker and hosted CI were not run.
+
+The default per-process rate bucket can throttle unrelated clients; the edge opt-in is spoofable without network isolation. Critical/high advisories, process-local SSE/rate limits, CSRF review, page-world message trust and durable distributed sync remain blockers. Do not mark Phase 0 complete or advance to advanced development.
+
+---
+
+# Development progress — Phase 0 audit follow-up
+
+**Current status: Phase 0 remains incomplete and the application is not production-ready.** This entry supersedes historical status statements below; the earlier entries remain a chronology, not a description of the current backend.
+
+### Scope and actual changes
+
+- Investigated the dependency audit: 13 advisory entries (6 moderate, 4 high, 3 critical). Next 14.2.35 and Vitest 3.2.7 are latest in their existing major versions. Registry-proposed fixes for the critical entries and remaining high transitives require major upgrades or incompatible overrides; none were forced or misrepresented as resolved. Scope and proxy/message trust review are documented in `docs/SECURITY.md`.
+- Added `docker-compose.test.yml`, isolated `test:postgres` script, and an independent CI PostgreSQL 17 job. The test requires an explicit `CINEVIEW_TEST_DATABASE_URL` whose database name is `cineview_booking_test`; this is a guard, not proof of safety. Docker and hosted CI were not run locally.
+- Against real PostgreSQL 17.12 and two independent connection pools, tested 20 contending holds (one winner), overlapping groups and all-or-none behavior, foreign ownership denial, expiration/reacquisition, expiration after row-lock waiting, duplicate confirmation and conflicting key, payment failure rollback, and cancellation ownership. Sandbox only; no external payment.
+- Reproduced a bug with the application clock ten minutes behind PostgreSQL: a new hold appeared expired. After correcting its expiry, another test reproduced an incorrect UI countdown because the snapshot reported the skewed application clock. Hold expiry and response clock now use PostgreSQL time, with a common expiry for each group; expiry checks use wall-clock time after row-lock acquisition. Both regressions pass against PostgreSQL. This does not prove distributed booking safety under all failure modes.
+- Documented an outbox/revision/reconciliation design in `docs/DISTRIBUTED_SYNC_PLAN.md` without deploying an unverified implementation. Corrected outdated embed, test-database and accessibility documentation.
+
+### Sequential verification results
+
+- `npm run typecheck`: pass. `npm run lint`: pass, zero ESLint warnings.
+- `npm test`: pass; logic suite plus 21 Vitest files / 124 tests. Existing Zustand deprecation warning remains in test output.
+- `npm run build`: pass. `npm run test:production-api`: pass, using PGlite and sandbox payment.
+- `npm run test:postgres`: pass against a disposable local PostgreSQL 17.12 server and dedicated test database, with an explicitly supplied test URL. The binary was obtained from the npm-hosted `@embedded-postgres/linux-x64` package into `/tmp`; no database binary or data was added to the repository. This setup is separate from the unexecuted Docker Compose/CI job.
+- Browser E2E was not run: the Playwright Chromium executable is absent; no live BMS or mobile browser verification. Docker is unavailable. No deployment or real-payment test.
+
+### Open gates
+
+Critical/high dependency remediation requires an approved breaking-version migration; browser E2E and Docker/hosted CI remain unverified. Real PostgreSQL results cover the stated scenarios, not sustained multi-process stress, distributed events, outbox recovery or production safety. SSE/rate limiting remain process-local, the forwarding-header trust boundary remains an operational risk, and the host page can forge extension page-world messages. Real payment, authoritative provider integration and measured venue validation remain absent. No advanced phase is authorized by this entry.
+
+The previous audit's 36-control sample retains 9 completed controls: 25.0% simple and 17.3% illustrative weighted, with the browser/real-DB combined testing control now partially implemented rather than blocked. Original-plan completion remains indeterminate because the complete original requirements are unavailable.
+
+---
+
 # Development progress — Phase 1 stabilization
 
 Date: 2026-12-20. Branch: `arena/603e321e-cineview`. Base: `52725e28ce40d68e11ce56df4e34125cc3c8da85`.
@@ -329,3 +389,23 @@ The sandbox payment control has an implicit wrapping label; the missing control 
 Playwright still starts `npm start` (Next production server); `/api/health` initializes migrations and seed via `getDatabase`, as it does for `scripts/start-app.mjs`. Test configuration explicitly uses an empty DATABASE_URL, a test-only SESSION_SECRET, and in-memory PGLite so inherited environment and `.env.local` cannot select a real database. Next's env loader was separately checked to confirm a present empty DATABASE_URL overrides `.env.local`. `npm run test:production-api` (after build, also in CI) starts a production server without a browser and checks same-origin registration, login, session identity, dynamically selected seat hold, declined/approved sandbox booking and cancellation, plus rejected cross-origin requests. It explicitly forwards the Secure cookie rather than claiming to simulate browser cookie handling.
 
 Sequential typecheck and zero-warning lint passed; `npm test` passed (19 Vitest files / 110 tests plus logic suite); build passed (389/389 static pages); production API test passed. Chromium is unavailable here, so Playwright E2E was not executed and browser behavior remains to be verified locally.
+
+### Expiry worker and publisher follow-up — partially complete
+
+An independently runnable expiry loop and Compose restart configuration now use the existing bounded transactional expiry primitive. A real PostgreSQL process test exercises two worker processes, SIGTERM, SIGKILL/restart, and a dropped/restored TCP connection to PostgreSQL. JSON logs contain batch counts and duration, not booking details. The Docker target and hosted CI have not been run in this environment. See `docs/HOLD_EXPIRY_DESIGN.md` for operation and limitations.
+
+The durable outbox publisher and cross-instance consumers remain unimplemented. SSE is still process-local; pending outbox rows must not be pruned. This milestone is not complete and does not provide at-least-once publication or immediate cross-instance delivery.
+
+### Experimental independent outbox consumption — partially complete
+
+A PostgreSQL per-instance/per-showtime checkpoint primitive and opt-in HTTP-process polling bridge are present. Real two-process SSE smoke tests show bidirectional updates and an expiry-worker update before heartbeat. This is not a completed durable delivery milestone: startup is stream-triggered, SSE replay and client revision reconciliation are absent, retention is unbounded, and required failure/load tests remain. See `docs/DURABLE_EVENT_DELIVERY.md`; never infer client receipt from a consumer checkpoint.
+
+### Revision-consistent snapshots — partially complete
+
+Inventory snapshots now use one PostgreSQL repeatable-read snapshot, include a showtime-scoped decimal revision and fixed database-time expiry cutoff, and SSE sends full snapshots. The client rejects older snapshot revisions. PostgreSQL barrier and frontend ordering tests cover these primitives. Durable SSE replay, Last-Event-ID, handshake gap closure and browser acceptance scenarios remain unimplemented; no exactly-once or browser recovery claim is made. See `docs/DURABLE_EVENT_DELIVERY.md`.
+
+### Experimental browser replay — verification in progress
+
+The SSE stream now performs bounded direct outbox reads, emits showtime-scoped revision IDs and public invalidations, and resets to an authorized snapshot on missing history. Reconnect supports Last-Event-ID or the browser hook's cursor query. Snapshot-to-replay commits are covered by PostgreSQL, HTTP and two-browser tests, but this remains experimental: retention, production load, clock rollback and comprehensive outage/slow-client tests remain open. See `docs/DURABLE_EVENT_DELIVERY.md`.
+
+Replay verification: real PostgreSQL and HTTP tests passed Last-Event-ID, missing-history fallback, event ordering and offline expiry replay. A two-process/two-browser test passed live updates, offline revisions, server restart, expiry and a snapshot-before-stream mutation; it also injected a client gap and duplicate. The browser disconnection is deliberately forced while offline, and slow-client saturation and database outage during browser replay remain unverified. Do not interpret these tests as a production readiness or exactly-once claim.
