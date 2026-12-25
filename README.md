@@ -58,3 +58,4 @@ Run verification commands sequentially; Next regenerates `.next/types` during bu
 ## Manual browser checklist
 
 On desktop and mobile, check 2D-only booking, viewer focus and keyboard navigation; switch halls; try Group Finder and declined/approved sandbox checkout; refresh and cancel. In Studio, edit geometry, inspect modeled accessibility, compare drafts, apply an optimizer candidate, and download both reports. Verify WebGL context loss, memory disposal, Worker CSP, YouTube, model imports, cross-origin embed allowlisting, and screen-reader behavior in actual browsers. These checks are not replaced by HTTP smoke tests or typechecking.
+"# CineView" 
