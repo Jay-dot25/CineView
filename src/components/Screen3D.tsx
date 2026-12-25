@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useFrame } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import {
   computeCoverUv,
@@ -132,48 +131,17 @@ function YoutubeScreen({
   );
 }
 
-/** Draw a self-contained animated "trailer" so the screen is never blank. */
-function drawCanvas(canvas: HTMLCanvasElement, t: number) {
+/** Neutral projection surface when no trailer is available. */
+function drawCanvas(canvas: HTMLCanvasElement) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const w = canvas.width;
-  const h = canvas.height;
-
-  const g = ctx.createLinearGradient(0, 0, w, h);
-  const hue = (t * 24) % 360;
-  g.addColorStop(0, `hsl(${hue}, 70%, 12%)`);
-  g.addColorStop(0.5, `hsl(${(hue + 60) % 360}, 70%, 8%)`);
-  g.addColorStop(1, `hsl(${(hue + 140) % 360}, 70%, 14%)`);
-  ctx.fillStyle = g;
+  const w = canvas.width, h = canvas.height;
+  // A quiet, desaturated falloff: clearly a blank screen, not invented footage.
+  const gradient = ctx.createRadialGradient(w / 2, h * 0.46, 0, w / 2, h * 0.46, w * 0.7);
+  gradient.addColorStop(0, "#7d807e");
+  gradient.addColorStop(1, "#555b5c");
+  ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, w, h);
-
-  // drifting light streaks
-  ctx.globalCompositeOperation = "lighter";
-  for (let i = 0; i < 6; i++) {
-    const x = ((t * (40 + i * 18) + i * 160) % (w + 200)) - 100;
-    const rg = ctx.createRadialGradient(x, h / 2, 0, x, h / 2, 220);
-    rg.addColorStop(0, `hsla(${(hue + i * 40) % 360}, 90%, 60%, 0.25)`);
-    rg.addColorStop(1, "transparent");
-    ctx.fillStyle = rg;
-    ctx.fillRect(0, 0, w, h);
-  }
-  ctx.globalCompositeOperation = "source-over";
-
-  // title
-  ctx.fillStyle = "rgba(255,255,255,0.95)";
-  ctx.font = "bold 84px system-ui, sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText("CINEVIEW 3D", w / 2, h / 2 - 10);
-  ctx.font = "28px system-ui, sans-serif";
-  ctx.fillStyle = "rgba(180,220,255,0.8)";
-  ctx.fillText("NOW SHOWING · TRAILER", w / 2, h / 2 + 50);
-
-  // progress bar
-  const p = (t % 12) / 12;
-  ctx.fillStyle = "rgba(255,255,255,0.15)";
-  ctx.fillRect(w * 0.2, h - 70, w * 0.6, 8);
-  ctx.fillStyle = "#38bdf8";
-  ctx.fillRect(w * 0.2, h - 70, w * 0.6 * p, 8);
 }
 
 export default function Screen3D() {
@@ -255,7 +223,6 @@ export default function Screen3D() {
   };
   const playing = useBookingStore((s) => s.trailerPlaying);
   const muted = useBookingStore((s) => s.trailerMuted);
-  const lightRef = useRef<THREE.PointLight>(null);
 
   // Attempt local trailer, then a public sample, else fall back to canvas.
   // While a YouTube trailer owns the screen the mp4 stays parked — no
@@ -322,20 +289,11 @@ export default function Screen3D() {
     return () => video.removeEventListener("loadedmetadata", applyCover);
   }, [video, videoTex, screenW, screenH]);
 
-  useFrame((state) => {
-    const t = state.clock.elapsedTime;
-    if (lightRef.current) {
-      // The screen bounce breathes with the picture: a little lower and
-      // calmer behind a YouTube embed, which carries its own glow.
-      const base = youtubeId ? 12 : 22;
-      const amp = youtubeId ? 3 : 4;
-      lightRef.current.intensity = base + Math.sin(t * 2.5) * amp;
-    }
-    if (!youtubeId && !(useVideo && videoReady)) {
-      drawCanvas(canvas, t);
-      canvasTex.needsUpdate = true;
-    }
-  });
+  // Paint the fallback once; video/YouTube keep their existing playback paths.
+  useEffect(() => {
+    drawCanvas(canvas);
+    canvasTex.needsUpdate = true;
+  }, [canvas, canvasTex]);
 
   const map = useVideo && videoReady && videoTex ? videoTex : canvasTex;
 
@@ -384,10 +342,9 @@ export default function Screen3D() {
 
       {/* Screen glow spilling into the hall */}
       <pointLight
-        ref={lightRef}
         position={[0, 0, 1.2]}
         color="#bfe9ff"
-        intensity={22}
+        intensity={youtubeId ? 12 : 22}
         distance={40}
         decay={2}
       />

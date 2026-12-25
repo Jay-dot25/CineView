@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {Client} from 'pg';
+import {createDatabase} from '../../src/server/db';
+import {createBookingService} from '../../src/server/booking/service';
+import {expireHoldBatch} from '../../src/server/workers/holdExpiry';
+
+async function main(){
+ const url=process.env.CINEVIEW_TEST_DATABASE_URL;if(!url||!['127.0.0.1','localhost'].includes(new URL(url).hostname)||new URL(url).pathname!=='/cineview_booking_test')throw Error('Use local dedicated cineview_booking_test');
+ const tag=randomUUID().replaceAll('-',''),show=`release-${tag}`,u=`release-u-${tag}`,v=`release-v-${tag}`,fn=`release_fn_${tag}`,trigger=`release_tr_${tag}`;
+ const named=new URL(url);named.searchParams.set('application_name',`release_wait_${tag}`);const aDb=await createDatabase(named.toString()),bDb=await createDatabase(named.toString()),admin=new Client({connectionString:url});await admin.connect();const hub={publish:()=>{},subscribe:()=>()=>{}};const a=createBookingService(aDb.db,hub),b=createBookingService(bDb.db,hub);
+ const events=async()=>(await admin.query('select revision::text,event_type from inventory_outbox where showtime_id=$1 order by inventory_outbox.revision',[show])).rows;
+ const getId=async(seat:string)=>String((await admin.query('select hold_id from seat_locks where showtime_id=$1 and seat_id=$2',[show,seat])).rows[0].hold_id);
+ try{
+  await admin.query('insert into users(id,email,password_hash) values($1,$2,$3),($4,$5,$3)',[u,`${u}@test.invalid`,'test',v,`${v}@test.invalid`]);await admin.query('insert into showtimes(id,screen_id) values($1,$2)',[show,'test']);await admin.query("insert into seats(showtime_id,id,initial_status) select $1,id,'available' from unnest($2::text[]) id",[show,['A','B','C','D']]);
+  await a.lockSeats(u,show,['A']);const old=await getId('A');await a.unlockSeats(u,show,['A'],[old]);let e=await events();assert.equal(e.at(-1).event_type,'hold-released');const n=e.length;await b.unlockSeats(u,show,['A'],[old]);assert.equal((await events()).length,n);
+  await b.lockSeats(u,show,['A']);const same=await getId('A');await a.unlockSeats(u,show,['A'],[old]);assert.equal(await getId('A'),same);await b.unlockSeats(u,show,['A'],[same]);await b.lockSeats(v,show,['A']);const different=await getId('A');await a.unlockSeats(u,show,['A'],[old]);assert.equal(await getId('A'),different);await assert.rejects(a.unlockSeats(u,show,['A'],[different]),(err:{status:number})=>err.status===403);assert.equal(await getId('A'),different);
+  await a.lockSeats(u,show,['B']);const exp=await getId('B');await admin.query("update seat_locks set expires_at=clock_timestamp()-interval '1 minute' where hold_id=$1",[exp]);const before=await events();await Promise.all([a.unlockSeats(u,show,['B'],[exp]),expireHoldBatch(bDb.db,1),b.getSeatSnapshot(show,u)]);e=await events();assert.equal(e.length,before.length+1);assert.equal(e.at(-1).event_type,'hold-expired');assert.equal((await admin.query('select 1 from seat_locks where hold_id=$1',[exp])).rowCount,0);await a.unlockSeats(u,show,['B'],[exp]);assert.equal((await events()).length,e.length);
+  await a.lockSeats(u,show,['C']);const fail=await getId('C');const baseline=await events();await admin.query(`create function "${fn}"() returns trigger language plpgsql as $$ begin if NEW.showtime_id='${show}' and NEW.event_type='hold-released' then raise exception 'release outbox failure'; end if; return NEW; end $$`);await admin.query(`create trigger "${trigger}" before insert on inventory_outbox for each row execute function "${fn}"()`);await assert.rejects(a.unlockSeats(u,show,['C'],[fail]));assert.equal(await getId('C'),fail);assert.equal((await events()).length,baseline.length);await admin.query(`drop trigger "${trigger}" on inventory_outbox`);await admin.query(`drop function "${fn}"()`);await b.unlockSeats(u,show,['C'],[fail]);assert.equal((await events()).length,baseline.length+1);
+  await assert.rejects(a.unlockSeats(u,show,['D'],[]),(err:{status:number})=>err.status===400);
+  await a.lockSeats(u,show,['D']);const oldD=await getId('D');await a.unlockSeats(u,show,['D'],[oldD]);
+  const blocker=new Client({connectionString:url});await blocker.connect();await blocker.query('begin');await blocker.query('select id from showtimes where id=$1 for no key update',[show]);
+  try{const create=b.lockSeats(u,show,['D']),delayed=a.unlockSeats(u,show,['D'],[oldD]);const until=Date.now()+5000;let observed=false;while(Date.now()<until){const r=await admin.query("select count(*)::int n from pg_stat_activity where application_name=$1 and wait_event_type='Lock'",[`release_wait_${tag}`]);if(r.rows[0].n>=2){observed=true;break;}await new Promise(resolve=>setTimeout(resolve,10));}assert.ok(observed,'both requests must wait behind gate');await blocker.query('commit');await Promise.all([create,delayed]);assert.notEqual(await getId('D'),oldD);}finally{await blocker.query('rollback').catch(()=>{});await blocker.end();}
+
+  console.log('Identity-bound release: duplicate, same/different-user replacement, authorization, worker/snapshot expiry race, outbox rollback and missing IDs passed.');
+ }finally{await admin.query(`drop trigger if exists "${trigger}" on inventory_outbox`);await admin.query(`drop function if exists "${fn}"()`);await admin.query('delete from seat_locks where showtime_id=$1',[show]);await admin.query('delete from seats where showtime_id=$1',[show]);await admin.query('delete from showtimes where id=$1',[show]);await admin.query('delete from users where id=any($1::text[])',[[u,v]]);await admin.end();await bDb.close();await aDb.close();}
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

@@ -1,0 +1,17 @@
+# Isolated disposable database for booking concurrency tests; never production.
+services:
+  postgres-test:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: cineview_test
+      POSTGRES_PASSWORD: local_test_only
+      POSTGRES_DB: cineview_booking_test
+    ports:
+      - "127.0.0.1:55439:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cineview_test -d cineview_booking_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    tmpfs:
+      - /var/lib/postgresql/data

@@ -143,7 +143,7 @@ export default function EmbedApp({allowedOrigins}:{allowedOrigins:string[]}) {
           }
           pendingConfirmRef.current = null;
           if (!confirmed) {
-            setToast("Previewing in 3D — select on BookMyShow if needed");
+            setToast("Previewing in 3D — verify your selection on the booking site");
           }
         }
         return true;
@@ -361,7 +361,7 @@ export default function EmbedApp({allowedOrigins}:{allowedOrigins:string[]}) {
             {fromCache && !rescanned && (
               <span
                 className="hidden border border-ink-600 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-slate-400 sm:inline"
-                title="Geometry loaded from the saved layout cache. Seat status is live."
+                title="Geometry loaded from the saved layout cache. Verify seat status on the booking site."
               >
                 Saved layout
               </span>
@@ -452,8 +452,8 @@ const DEMO_LAYOUT: EmbedLayoutPayload = (() => {
     });
   });
   return {
-    movieTitle: "Live seat map (sample)",
-    theatreInfo: "Capital Cinemas, Vijayawada · Sample screen",
+    movieTitle: "Illustrative sample · not live",
+    theatreInfo: "Example auditorium · synthetic seat states and prices",
     screenPosition: "bottom",
     screenName: "Demo screen",
     tiers: [

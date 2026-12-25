@@ -155,7 +155,14 @@ C.load({ site: "bookmyshow", theatreName: "Capital Cinemas", screenName: "SC 3 C
 
 /* ------------------------------------------------------------------ */
 console.log("\nlisting and removal");
-C.save({ site: "bookmyshow", theatreName: "INOX LEPL Icon", screenName: "Audi 2", sourceUrl: "https://in.bookmyshow.com/movies/vija/seat-layout/ET1/INOX/9/20261217", payload, fingerprint: "aa" });
+// The synchronous fake store can save both records in the same millisecond.
+// Give this fixture a strictly later save time; preserve the newest-first assertion.
+const realNow = Date.now;
+const firstSavedAt = backing[keyOf("Capital Cinemas", "SC 3 CHRISTIE", BMS_URL)].savedAt;
+try {
+  Date.now = () => Math.max(realNow(), firstSavedAt + 1);
+  C.save({ site: "bookmyshow", theatreName: "INOX LEPL Icon", screenName: "Audi 2", sourceUrl: "https://in.bookmyshow.com/movies/vija/seat-layout/ET1/INOX/9/20261217", payload, fingerprint: "aa" });
+} finally { Date.now = realNow; }
 C.list((all) => {
   check("list returns both screens", all.length === 2, all.length);
   check("list carries the seat count", all[0].seatCount === 4, all[0].seatCount);

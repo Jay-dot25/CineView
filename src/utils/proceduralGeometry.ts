@@ -26,6 +26,7 @@ export function loftGeometry(opts: {
   const n = sections.length;
   const k = 12; // stations around the rounded cross-section
   const positions: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
 
   // One rounded-rectangle ring per section, in the XY plane at z = section.z.
@@ -48,6 +49,7 @@ export function loftGeometry(opts: {
       const x = (hw - r) * px + r * sx;
       const y = cy + (hy - r) * py + r * sy;
       positions.push(x, y, s.z);
+      uvs.push(j / k, i / Math.max(1, n - 1));
     }
   }
 
@@ -68,8 +70,10 @@ export function loftGeometry(opts: {
     const s1 = sections[n - 1];
     const c0 = positions.length / 3;
     positions.push(0, (s0.y0 + s0.y1) / 2, s0.z);
+    uvs.push(0.5, 0);
     const c1 = positions.length / 3;
     positions.push(0, (s1.y0 + s1.y1) / 2, s1.z);
+    uvs.push(0.5, 1);
     for (let j = 0; j < k; j++) {
       indices.push(ringBase[0] + j, c0, ringBase[0] + ((j + 1) % k));
       const last = ringBase[n - 1];
@@ -79,6 +83,7 @@ export function loftGeometry(opts: {
 
   const geom = new THREE.BufferGeometry();
   geom.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geom.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geom.setIndex(indices);
   geom.computeVertexNormals();
   return geom;

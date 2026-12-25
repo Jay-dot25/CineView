@@ -235,6 +235,7 @@
 
   var state = {
     viewerUrl: DEFAULT_VIEWER,
+    viewerNeedsReload: false,
     viewerOrigin: null,
     frameUrl: null,
     iframe: null,
@@ -281,6 +282,17 @@
     } catch (e) {
       sync();
     }
+  }
+
+  // A saved viewer preference takes effect the next time the overlay opens.
+  // Do not tear down an active interaction while the popup is being edited.
+  if (chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener(function (changes, area) {
+      if (area === "sync" && changes.viewerUrl) {
+        state.viewerUrl = String(changes.viewerUrl.newValue || DEFAULT_VIEWER);
+        state.viewerNeedsReload = true;
+      }
+    });
   }
 
   /* ------------------------------------------------------------------ */
@@ -583,8 +595,9 @@
 
   /** Mount, show, and start the connection watchdog. */
   function beginOverlay() {
-    if (!state.host || !state.host.isConnected) {
+    if (!state.host || !state.host.isConnected || state.viewerNeedsReload) {
       destroyOverlay();
+      state.viewerNeedsReload = false;
       buildOverlay();
     }
     state.host.classList.add("cineview-open");
@@ -814,10 +827,7 @@
     });
 
     window.addEventListener("message", onViewerMessage);
-    document.addEventListener("keydown", function (e) {
-      // Escape closes, and only Escape. No autoplay, no focus stealing.
-      if (e.key === "Escape" && state.open) closeOverlay();
-    });
+    document.addEventListener("keydown", onOverlayKeydown);
 
     // Start loading the viewer only now that the chrome is in the document, so
     // a slow navigation never holds up the visible overlay.
@@ -1007,6 +1017,10 @@
     if (!state.ackTimer) state.ackTimer = setInterval(pump, ACK_RETRY_MS);
   }
 
+  function onOverlayKeydown(e) {
+    if (e.key === "Escape" && state.open) closeOverlay();
+  }
+
   function closeOverlay() {
     if (state.host) state.host.classList.remove("cineview-open");
     state.open = false;
@@ -1015,6 +1029,8 @@
 
   function destroyOverlay() {
     closeOverlay();
+    window.removeEventListener("message", onViewerMessage);
+    document.removeEventListener("keydown", onOverlayKeydown);
     clearViewerTimers();
     if (state.host && state.host.parentNode) {
       state.host.parentNode.removeChild(state.host);

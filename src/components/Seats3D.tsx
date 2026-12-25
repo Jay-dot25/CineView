@@ -8,6 +8,7 @@ import { CHAIR_SPECS, backHeight, headrestPillow, headrestTop, hideFocusedChair,
 export { CHAIR_SPECS, chairPanTop, backHeight, headrestPillow, headrestTop } from "@/engine/viewing/chairGeometry";
 import { limb, loftGeometry, merge, slab } from "@/utils/proceduralGeometry";
 import { acousticView } from "@/engine/intelligence/viewModels";
+import { useSurfaceMaps } from "@/components/viewer/surfaceMaps";
 import { useBookingStore } from "@/store/useBookingStore";
 import type { Seat, SeatCategory } from "@/types";
 
@@ -279,48 +280,48 @@ function chairMaterial(kind: ChairPart["material"]) {
     case "fabric":
       // Deep crimson-burgundy woven cinema fabric.
       return new THREE.MeshStandardMaterial({
-        color: "#6b1420",
+        color: "#87313a",
         roughness: 0.86,
         metalness: 0.0,
-        envMapIntensity: 0.08,
+        envMapIntensity: 0.4,
       });
     case "fabricDeep":
       // Executive rows: deeper burgundy weave.
       return new THREE.MeshStandardMaterial({
-        color: "#521019",
+        color: "#6d252e",
         roughness: 0.88,
         metalness: 0.0,
-        envMapIntensity: 0.08,
+        envMapIntensity: 0.4,
       });
     case "leather":
       // Dark charcoal stitched leather with a soft sheen.
       return new THREE.MeshStandardMaterial({
-        color: "#23262e",
-        roughness: 0.45,
+        color: "#303139",
+        roughness: 0.62,
         metalness: 0.04,
-        envMapIntensity: 0.08,
+        envMapIntensity: 0.4,
       });
     case "velvet":
       // Plush dark-espresso / obsidian leather.
       return new THREE.MeshStandardMaterial({
-        color: "#1c1917",
-        roughness: 0.38,
+        color: "#292220",
+        roughness: 0.78,
         metalness: 0.03,
-        envMapIntensity: 0.08,
+        envMapIntensity: 0.4,
       });
     case "metal":
       return new THREE.MeshStandardMaterial({
         color: "#14161b",
         roughness: 0.55,
         metalness: 0.75,
-        envMapIntensity: 0.08,
+        envMapIntensity: 0.4,
       });
     case "chrome":
       return new THREE.MeshStandardMaterial({
         color: "#0a0b0e",
         roughness: 0.3,
         metalness: 0.9,
-        envMapIntensity: 0.08,
+        envMapIntensity: 0.4,
       });
     case "glow":
       return new THREE.MeshStandardMaterial({
@@ -340,17 +341,26 @@ interface ChairSetProps {
   seats: Seat[];
   category: SeatCategory;
   acousticColors?: Record<string,string>;
+  fabricMaps: ReturnType<typeof useSurfaceMaps>;
 }
 
-function ChairSet({ seats, category, acousticColors }: ChairSetProps) {
+function ChairSet({ seats, category, acousticColors, fabricMaps }: ChairSetProps) {
   const spec = useMemo(() => CHAIR_SPECS[category], [category]);
 
   const parts = useMemo(() => chairParts(spec), [spec]);
   // One material *instance* per part, created once, recreating these inside
   // render would leak GPU programmes and detach them from their meshes.
   const materials = useMemo(
-    () => parts.map((p) => chairMaterial(p.material)),
-    [parts]
+    () => parts.map((p) => {
+      const material = chairMaterial(p.material);
+      if (p.material === "fabric" || p.material === "fabricDeep" || p.material === "velvet") {
+        material.normalMap = fabricMaps.normalMap;
+        material.roughnessMap = fabricMaps.roughnessMap;
+        material.normalScale.set(0.12, 0.12);
+      }
+      return material;
+    }),
+    [parts, fabricMaps]
   );
   const refs = useRef<Record<string, THREE.InstancedMesh | null>>({});
   const baseColors=useMemo(()=>materials.map(m=>m.color.clone()),[materials]);
@@ -400,7 +410,11 @@ function ChairSet({ seats, category, acousticColors }: ChairSetProps) {
       if(!['cushion','backrest','bolsters'].includes(part.name))return;
       const mesh=refs.current[part.name];if(!mesh)return;
       materials[index].color.copy(acousticColors?color.set('#ffffff'):baseColors[index]);
-      seats.forEach((seat,i)=>{color.set(acousticColors?.[seat.id]??'#ffffff');mesh.setColorAt(i,color);});
+      seats.forEach((seat,i)=>{
+        if (acousticColors) color.set(acousticColors[seat.id]??'#ffffff');
+        else { const variation=0.97+(hashString(seat.id)%61)/1000; color.setRGB(variation,variation,variation); }
+        mesh.setColorAt(i,color);
+      });
       if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
       materials[index].needsUpdate=true;
     });
@@ -943,6 +957,7 @@ function BestSeatGuide() {
 /* ------------------------------------------------------------------ */
 
 export default function Seats3D() {
+  const fabricMaps = useSurfaceMaps("fabric");
   const seats = useBookingStore((s) => s.screening?.seats ?? EMPTY_SEATS);
   const showtimeId = useBookingStore((s) => s.showtimeId);
   const toggleSeat = useBookingStore((s) => s.toggleSeat);
@@ -980,6 +995,7 @@ export default function Seats3D() {
             seats={byCategory[cat]}
             category={cat}
             acousticColors={colors}
+            fabricMaps={fabricMaps}
           />
         )
       )}

@@ -1,0 +1,39 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {spawn} from 'node:child_process';
+import {createServer as netServer} from 'node:net';
+import path from 'node:path';
+import {createRequire} from 'node:module';
+const viteRequire=createRequire(import.meta.resolve('vitest/package.json'));
+const {createServer:viteServer}=await import(viteRequire.resolve('vite'));
+import {chromium,expect} from '@playwright/test';
+import pg from 'pg';
+const url=process.env.CINEVIEW_TEST_DATABASE_URL,executablePath=process.env.CINEVIEW_BROWSER_EXECUTABLE;
+if(!url||!['127.0.0.1','localhost'].includes(new URL(url).hostname)||new URL(url).pathname!=='/cineview_booking_test'||!executablePath)throw Error('Set local CINEVIEW_TEST_DATABASE_URL and CINEVIEW_BROWSER_EXECUTABLE');
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const port=()=>new Promise((resolve,reject)=>{const s=netServer();s.on('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});
+const ports=[await port(),await port()];while(ports[0]===ports[1])ports[1]=await port();const urls=ports.map(p=>`http://127.0.0.1:${p}`),tag=randomUUID(),emails=[`old-reader-${tag}@example.test`,`old-writer-${tag}@example.test`],password='Cross-instance-test-password-2026!',show='curved-dolby',children=[];let browser,vite,admin;
+async function start(i){const child=spawn(process.execPath,['node_modules/next/dist/bin/next','start','--hostname','127.0.0.1','--port',String(ports[i])],{env:{...process.env,NODE_ENV:'production',DATABASE_URL:url,SESSION_SECRET:'snapshot-test-secret-with-varied-characters-123456789',CINEVIEW_INSTANCE_ID:''},stdio:['ignore','pipe','pipe']});let logs='';for(const out of [child.stdout,child.stderr])out.on('data',chunk=>{logs=(logs+chunk).slice(-10000);});children.push(child);for(let n=0;n<120;n++){if(child.exitCode!==null)throw Error(`server exited ${logs}`);try{if((await fetch(urls[i]+'/api/health',{signal:AbortSignal.timeout(2000)})).ok)return;}catch{}await sleep(250);}throw Error(`server startup ${logs}`);}
+async function stop(child){if(child.exitCode!==null||child.signalCode!==null)return;child.kill('SIGTERM');await Promise.race([new Promise(r=>child.once('exit',r)),sleep(5000)]);if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');}
+async function main(){
+ await start(0);await start(1);admin=new pg.Client({connectionString:url});await admin.connect();
+ vite=await viteServer({configFile:false,root:process.cwd(),logLevel:'error',resolve:{alias:{'@':path.resolve('src')}},server:{host:'127.0.0.1',port:0,strictPort:false,proxy:{'/api':{target:urls[0],changeOrigin:true}}}});await vite.listen();const base=`http://127.0.0.1:${vite.httpServer.address().port}`;
+ browser=await chromium.launch({executablePath,args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});const reader=await browser.newContext(),writer=await browser.newContext();
+ for(const [context,index] of [[reader,0],[writer,1]]){const headers={origin:urls[index]};assert.equal((await context.request.post(urls[index]+'/api/auth/register',{headers,data:{email:emails[index],password}})).status(),201);assert.equal((await context.request.post(urls[index]+'/api/auth/login',{headers,data:{email:emails[index],password}})).status(),200);}
+ const page=await reader.newPage();await page.addInitScript(()=>{const Native=window.EventSource;window.__snapshotEvents=[];window.EventSource=class extends Native{constructor(...args){super(...args);window.__snapshotSource=this;this.addEventListener('inventory',e=>{try{window.__snapshotEvents.push({revision:JSON.parse(e.data).revision,at:Date.now()});}catch{}});}};});await page.goto(base+'/test/browser-fixtures/cross-instance-snapshot.html');
+ await expect(page.getByTestId('sync')).toHaveText('connected',{timeout:30000});await page.waitForFunction(()=>window.fixture.state().revision!==null);const initial=await page.evaluate(()=>window.fixture.state());const seat=Object.keys(initial.seats).find(id=>initial.seats[id]==='available');assert.ok(seat);
+ const authorized=await reader.request.get(urls[0]+`/api/seats?showtimeId=${show}`);assert.equal(authorized.status(),200);const authorizedSnapshot=await authorized.json();assert.equal(authorizedSnapshot.seats[seat],'available');
+ let pauseResolve,releaseResolve,deliveredResolve;const paused=new Promise(resolve=>{pauseResolve=resolve;}),release=new Promise(resolve=>{releaseResolve=resolve;}),delivered=new Promise(resolve=>{deliveredResolve=resolve;});let oldBody;
+ await page.route('**/api/seats?*',async route=>{const target=new URL(route.request().url());if(target.searchParams.get('test-delayed')==='1'){const response=await route.fetch();oldBody=await response.json();pauseResolve();await release;await route.fulfill({response});deliveredResolve();}else await route.continue();});
+ try{
+  const oldResult=page.evaluate(()=>window.fixture.startDelayed());await paused;assert.equal(oldBody.seats[seat],'available');assert.equal(oldBody.revision,authorizedSnapshot.revision);
+  const mutationStarted=Date.now();const result=await writer.request.post(urls[1]+'/api/seats',{headers:{origin:urls[1]},data:{action:'lock',showtimeId:show,ids:[seat]}});assert.equal(result.status(),200,await result.text());const mutation=await result.json();const event=(await admin.query('select id,revision::text from inventory_outbox where showtime_id=$1 and revision=$2::bigint',[show,mutation.revision])).rows[0];assert.ok(event);assert.ok(BigInt(oldBody.revision)<BigInt(event.revision));
+  await page.waitForFunction(rev=>window.__snapshotEvents.some(event=>event.revision===rev),event.revision,{timeout:9000});await page.waitForFunction(({rev,seat})=>{const state=window.fixture.state();return state.revision===rev&&state.seats[seat]==='locked';},{rev:event.revision,seat},{timeout:9000});const newest=await page.evaluate(()=>window.fixture.state());assert.equal(newest.revision,event.revision);assert.equal(newest.seats[seat],'locked');
+  releaseResolve();await delivered;assert.equal((await oldResult).revision,oldBody.revision);const final=await page.evaluate(()=>window.fixture.state());assert.equal(final.revision,newest.revision);assert.equal(final.seats[seat],'locked');await expect(page.getByTestId('revision')).toHaveText(newest.revision);await expect(page.getByTestId('inventory')).toContainText(`"${seat}":"locked"`);
+  // Exercise the same hook with duplicate and out-of-order inventory frames.
+  await page.evaluate(({rev,old})=>{const source=window.__snapshotSource;const prefix=`v1.${btoa('curved-dolby').replace(/=/g,'')}.`;for(const revision of [rev,old])source.dispatchEvent(new MessageEvent('inventory',{data:JSON.stringify({showtimeId:'curved-dolby',revision}),lastEventId:prefix+revision}));},{rev:event.revision,old:oldBody.revision});
+  const after=await page.evaluate(()=>window.fixture.state());assert.equal(after.revision,newest.revision);assert.equal(after.seats[seat],'locked');console.log(JSON.stringify({test:'cross_instance_stale_snapshot',oldRevision:oldBody.revision,newRevision:newest.revision,outboxId:event.id,elapsedMs:Date.now()-mutationStarted,finalRevision:after.revision,finalStatus:after.seats[seat],consumerMode:'direct_sse_database_polling'}));
+ }finally{releaseResolve();}
+ await reader.close();await writer.close();
+}
+try{await main();}finally{if(browser)await browser.close();if(vite)await vite.close();await Promise.all(children.map(stop));if(!admin){admin=new pg.Client({connectionString:url});await admin.connect();}try{await admin.query('delete from seat_locks where user_id in (select id from users where email=any($1::text[]))',[emails]);await admin.query('delete from sessions where user_id in (select id from users where email=any($1::text[]))',[emails]);await admin.query('delete from users where email=any($1::text[])',[emails]);}finally{await admin.end();}}

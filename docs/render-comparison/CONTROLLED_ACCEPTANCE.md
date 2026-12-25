@@ -1,0 +1,30 @@
+# Controlled visual acceptance — not accepted
+
+The auditorium remains a dark stylized 3D model, not a professional architectural photograph. The controlled images show a small, measurable increase in floor/wall visibility, not verified photorealistic upholstery, shadowing, reflections or GPU performance. Dark areas remain crushed.
+
+## Controlled before / after
+
+- [Before](controlled-before.png) and [after](controlled-after.png) use the same default Flagship spec, initial camera and scene state, 800×600 viewport, DPR 1, ACES Filmic exposure 1.05, production app, memory database, and Chromium 158 / ANGLE SwiftShader WebGL 2.0.
+- Reproduce with `scripts/visual-acceptance.mjs`: set `CINEVIEW_BROWSER_EXECUTABLE`, `VISUAL_OUTPUT` and optionally `VISUAL_BASE_URL`; start a production build on port 4180 first. It aborts both trailer sources, freezes `performance.now()` at 1000 for the Three clock, and substitutes a uniform `#4b5051` image only for the 1024×512 fallback screen canvas. This fixes both the old animated screen picture and its breathing point-light intensity at the same time in each capture; no test shim ships in the app. RequestAnimationFrame is not frozen. The screen comparison crop (x=330–469, y=235–284) had exactly zero pixel difference, confirming identical reference content there. Camera/geometry/exposure source was unchanged; browser scheduling and the software rasterizer remain environmental limitations.
+- In fixed 8-bit sRGB crops, mean absolute per-channel difference was 1.757 for the seat region (x=300–499, y=355–509), 2.086 for the floor (x=250–549, y=420–534), and 1.816 for the left wall (x=200–269, y=240–349). These regions overlap surfaces and do not establish physical accuracy. The first attempted post-change capture was identical to baseline because only the legacy shell had been changed; inspecting the spec-driven demo revealed this and prompted a spec-material correction. The retained final comparison is after that correction.
+- [Actual fallback screen, no comparison shim](actual-screen-final.png) shows the final blank, desaturated screen with a restrained gradient. Its video routes were deliberately aborted to exercise the fallback; it does not demonstrate live video or YouTube. The controlled comparison itself intentionally substitutes a common flat grey screen so it cannot demonstrate the product screen change.
+
+## Changes and evaluation
+
+- `Screen3D.tsx` replaces the animated, saturated branded fallback with a static neutral projection surface, painted once. The former breathing screen point light is fixed at its previous base intensity (22 for the fallback/video and 12 for YouTube). Actual video/YouTube sources and their playback controls remain in place. The screen has no invented footage and the expensive fallback canvas repaint no longer runs every frame.
+- `SpecEnvironment.tsx` modestly lifts floor/tread and acoustic-panel albedos. `CinemaEnvironment.tsx` applies similarly modest legacy floor/tread/walkway/nosing adjustments and reuses the existing carpet maps on walkways. No seat, auditorium or screen geometry, camera, selection logic, hover, recommendation or other interaction logic was changed. Material maps and upholstery changes from the preceding correction were retained.
+- The scene remains too dark and seats too small in the fixed establishing view to visually judge fabric quality. `surfaceMaps.ts` deliberately disables normal/roughness maps and the added shadow light for this software renderer, so procedural detail, UV seams, roughness response and shadow softness **were not verified**. Existing low-strength PMREM reflections are not planar reflections. No SSAO or planar reflection was added: no hardware evidence showed benefit or acceptable cost. Existing ACES/sRGB processing remains; no new tone-mapping pass was introduced.
+
+## Renderer and performance
+
+No `/dev/dri` device or installed native Chrome/Edge browser was available. Chromium reported `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)`, WebGL 2.0. This is CPU software rendering, not a hardware-accelerated GPU. A single repeatable-harness sample after warm-up produced 6 frames / 10,048 ms before and 7 frames / 10,188 ms after. The frozen animation clock, shared environment and tiny sample make this nonrepresentative; these are **not GPU frame rates**, a reliable speedup, or evidence of acceptable performance. Real Chrome/Edge hardware tests for load time, sustained idle and camera motion, hover, selection, shadows, reflections, memory and thermal behavior remain outstanding.
+
+## Regression and interactions
+
+- Final sequential `npm run typecheck`, `npm run lint`, `npm run test:logic`, `npm run test:engine` (155 tests / 31 files), and `npm run build` passed. `git diff --check` passed.
+- First final Playwright website run: 6/7 passed; Studio timed out while setting up its browser context. The unchanged Studio test then passed alone, and a subsequent unchanged full Playwright run passed 7/7. The viewer test logged 401/404 responses and a blocked external sample-video request; these remain known diagnostics, not silently ignored evidence.
+- Separate final software-Chromium smoke: 3D hover and click selected C-5, Seat View and Aerial controls entered their pressed states, a seat-view pointer drag was issued, and Best Overall finder control was exercised without a page error. Existing suite also covers 2D selection and switching back from 3D. This is not exhaustive verification of all availability states, camera motion quality, recommendation results or hardware/browser combinations.
+
+## Remaining acceptance blockers
+
+Verify actual hardware normal/roughness maps, upholstery UV seams and repeat, realistic contact shadows, legible blacks, reflection response and sustained interactivity on supported Chrome and Edge. The screen now looks like an unprojected neutral surface when no video is available; a realistic moving cinema image has not been validated. The current evidence does not satisfy the photorealistic or performance acceptance criteria.

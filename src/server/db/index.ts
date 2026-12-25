@@ -1,4 +1,5 @@
 import { validateServerEnv } from '@/server/env';
+import { logEvent } from '@/server/logger';
 import { PGlite } from '@electric-sql/pglite';
 import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -20,11 +21,13 @@ export type Database = NodePgDatabase<typeof schema>;
 export interface DatabaseRuntime { db: Database; close: () => Promise<void> }
 export async function createDatabase(url?: string, dataDir = 'memory://'): Promise<DatabaseRuntime> {
   if (url) {
-    const pool = new Pool({ connectionString: url });
+    const pool = new Pool({ connectionString: url, connectionTimeoutMillis: 5000 });
+    // pg emits idle-client errors on the pool; without a listener the process
+    // can crash when PostgreSQL or the network drops an unused connection.
+    pool.on('error', () => logEvent('error', 'database.idle_connection_lost'));
     const db = drizzlePg(pool, { schema });
-    try { await migratePg(db, { migrationsFolder: './drizzle' }); }
+    try { await migratePg(db, { migrationsFolder: './drizzle' }); await seedDatabase(db); }
     catch (error) { await pool.end(); throw error; }
-    await seedDatabase(db);
     return { db, close: () => pool.end() };
   }
   if (!dataDir.startsWith('memory://')) await mkdir(dirname(resolve(dataDir)), { recursive: true });

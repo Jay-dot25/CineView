@@ -322,6 +322,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       routes.reasonFor(new URL("https://in.bookmyshow.com/movies/x")) === "bookmyshow-listing");
     check("the site is named for the parser",
       routes.siteOf(new URL("https://in.bookmyshow.com/movies/x/seat-layout/1")) === "bookmyshow");
+    check("District HTTPS matches the manifest", routes.urlStringAllowed("https://district.in/seat-layout/1"));
+    check("District HTTP is not injected", !routes.urlStringAllowed("http://district.in/seat-layout/1"));
+    check("local HTTPS is not injected", !routes.urlStringAllowed("https://localhost/test/district-seatmap.html"));
+    check("local HTTP fixture is injected", routes.urlStringAllowed("http://localhost/test/district-seatmap.html"));
     check("District is still District",
       routes.siteOf(new URL("https://www.district.in/movies/seat-layout/1")) === "district");
   }

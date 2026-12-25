@@ -8,6 +8,41 @@
       "when": 1797782102506,
       "tag": "0000_silky_mac_gargan",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797938002173,
+      "tag": "0001_inventory_outbox",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797947067996,
+      "tag": "0002_inventory_consumer_progress",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798100000000,
+      "tag": "0003_hold_identity",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798200000000,
+      "tag": "0004_payment_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798300000000,
+      "tag": "0005_pending_payment_allocations",
+      "breakpoints": true
     }
   ]
 }

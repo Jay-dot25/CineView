@@ -1,7 +1,57 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CineView 3D</title><style>
-body{width:320px;margin:0;padding:16px;box-sizing:border-box;background:#11151d;color:#f1f5f9;font:13px system-ui}h1{font-size:17px;margin:0 0 8px}p{color:#a9b5c5}label{display:block;margin:12px 0 5px}input,textarea,button{box-sizing:border-box;width:100%;padding:8px;color:inherit;background:#202936;border:1px solid #53647b;border-radius:5px}textarea{resize:vertical;min-height:90px}button{margin-top:9px;cursor:pointer}button.primary{background:#a63e39}#status{color:#ffbe9d}small{color:#a9b5c5}
-</style></head><body><h1>CineView 3D</h1><p>Open a live seat map, or preview a JSON layout snapshot. Layouts are not saved.</p>
-<button id="open" class="primary" type="button">View Screen in 3D</button><p id="status" role="status"></p>
-<label for="viewer">Viewer URL</label><input id="viewer" type="url" spellcheck="false"><small>HTTPS, or localhost for development. Only this preference is saved.</small>
-<label for="snapshot">Offline layout snapshot (JSON)</label><textarea id="snapshot" placeholder="Paste a CineView layout payload"></textarea><input id="file" type="file" accept="application/json,.json" aria-label="Load layout snapshot"><button id="preview" type="button">Preview snapshot</button>
-<script src="routes.js"></script><script src="popup.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CineView 3D</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="popup">
+    <header class="brand">
+      <img src="icons/icon48.png" width="40" height="40" alt="">
+      <div><p class="eyebrow">YOUR CINEMA COMPANION</p><h1>CineView <span>3D</span></h1></div>
+      <span class="badge">EXPERIMENTAL</span>
+    </header>
+
+    <section class="intro" aria-labelledby="intro-title">
+      <div class="intro-copy"><p class="eyebrow">A BETTER POINT OF VIEW</p><h2 id="intro-title">Find your<br>perspective.</h2><p>Explore the room before you choose your seat.</p></div>
+      <div class="screen-art" aria-hidden="true"><div class="screen-art__screen"></div><div class="screen-art__rows"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><span>3D</span></div>
+    </section>
+
+    <section class="card" aria-labelledby="page-title">
+      <div class="card-heading"><div><p class="eyebrow">CURRENT PAGE</p><h2 id="page-title">Checking your tab…</h2></div><span id="page-indicator" class="indicator" aria-hidden="true"></span></div>
+      <p id="page-description" class="muted">Looking for a supported seat-layout page.</p>
+      <button id="open" class="primary" type="button" disabled>Open 3D viewer <span aria-hidden="true">↗</span></button>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <details id="guide" class="disclosure">
+      <summary><span>Getting started</span><span aria-hidden="true">+</span></summary>
+      <ol><li>Start the CineView viewer, or set a trusted viewer URL below.</li><li>Open a BookMyShow or District seat-layout page and wait for the map.</li><li>Choose <strong>Open 3D viewer</strong>, then verify every choice on the booking site.</li></ol>
+      <p class="notice">Adapters are experimental and may not work on every page. Cinema websites handle reservations and payment.</p>
+      <button id="dismiss-guide" class="text-button" type="button">Got it</button>
+    </details>
+
+    <details class="disclosure">
+      <summary><span>Viewer settings</span><span aria-hidden="true">+</span></summary>
+      <label for="viewer">Viewer URL</label>
+      <input id="viewer" type="url" spellcheck="false" autocomplete="off" aria-describedby="viewer-help">
+      <p id="viewer-help" class="help">HTTPS, or HTTP on localhost. Only use a viewer you trust: it receives the seat map.</p>
+      <button id="save-viewer" class="secondary" type="button">Save viewer URL</button>
+    </details>
+
+    <details class="disclosure">
+      <summary><span>Preview a layout snapshot</span><span aria-hidden="true">+</span></summary>
+      <p class="help">For development or offline data inspection. The viewer must be running; this is not live inventory.</p>
+      <label for="snapshot">CineView layout JSON</label>
+      <textarea id="snapshot" placeholder="Paste layout JSON" spellcheck="false"></textarea>
+      <label for="file">Or choose a JSON file</label><input id="file" type="file" accept="application/json,.json">
+      <p class="help">The snapshot is placed in the viewer URL and may remain in browser history. Do not include personal information.</p>
+      <button id="preview" class="secondary" type="button">Preview snapshot</button>
+    </details>
+    <footer>Seat availability can change. Dimensions and recommendations are modeled, not surveyed.</footer>
+  </main>
+  <script src="routes.js"></script><script src="popup.js"></script>
+</body>
+</html>

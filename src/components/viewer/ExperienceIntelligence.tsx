@@ -8,12 +8,13 @@ import type { GroupCandidate } from '@/engine/grouping/optimizer';
 const field='rounded border border-slate-600 bg-slate-900 px-2 py-1 text-xs text-white';
 type Tab='Group Finder'|'Crowd Sim'|'Accessibility'|'Acoustics';
 const tabs:Tab[]=['Group Finder','Crowd Sim','Accessibility','Acoustics'];
-export default function ExperienceIntelligence(){
+export default function ExperienceIntelligence({embed=false}:{embed?:boolean}){
  const s=useBookingStore(),[tab,setTab]=useState<Tab>('Group Finder');
  const spec=s.screening?.spec,focused=s.focusedSeatId??s.selectedSeatIds[0]??null;
  const routes=useMemo(()=>tab==='Accessibility'?routeView(spec,focused):null,[tab,spec,focused]);
  const acoustic=useMemo(()=>tab==='Acoustics'?acousticView(spec,s.viewerProfile):null,[tab,spec,s.viewerProfile]);
  if(!s.screening)return null;
+ const unknownPrices=embed && s.screening.seats.some(seat=>seat.price<=0);
  const choose=(g:GroupCandidate)=>s.previewGroup(g);
  const selectedSound=acoustic?.data.seats.find(x=>x.seatId===focused);
  return <details className="z-30 shrink-0 border-t border-slate-700 bg-slate-900 text-slate-100">
@@ -26,13 +27,15 @@ export default function ExperienceIntelligence(){
      <label><input type="checkbox" checked={s.groupQuery.preferCenter} onChange={e=>s.setGroupQuery({preferCenter:e.target.checked})}/> Prefer center</label>
      <label><input type="checkbox" checked={s.groupQuery.preferAisleSeat} onChange={e=>s.setGroupQuery({preferAisleSeat:e.target.checked})}/> Prefer aisle</label>
      <label><input type="checkbox" checked={s.groupQuery.requireWheelchairWithCompanion} onChange={e=>s.setGroupQuery({requireWheelchairWithCompanion:e.target.checked})}/> Wheelchair + companion</label>
-     <label>Max total ₹ <input className={`${field} w-24`} type="number" min={0} value={s.groupQuery.maxTotalPrice??''} onChange={e=>s.setGroupQuery({maxTotalPrice:e.target.value===''?null:Number(e.target.value)})}/></label>
+     <label>Max total ₹ <input className={`${field} w-24`} type="number" min={0} disabled={unknownPrices} value={s.groupQuery.maxTotalPrice??''} onChange={e=>s.setGroupQuery({maxTotalPrice:e.target.value===''?null:Number(e.target.value)})}/></label>
     </div>
+    {unknownPrices && <p>Some prices are unavailable. Budget filtering is disabled; verify prices on the booking site. {s.groupQuery.maxTotalPrice!==null && <button type="button" className="underline" onClick={()=>s.setGroupQuery({maxTotalPrice:null})}>Clear previous budget</button>}</p>}
+    {embed && <p>Accessibility features and routes are not verified from this seat map. Confirm requirements with the cinema.</p>}
     <p>Search uses contiguous same-row or aligned multi-row blocks; arbitrary dispersed groups are not supported. Booking cap: {MAX_SEATS}.</p>
-    <button className={field} onClick={s.runGroupFinder}>Find group</button>{' '}
+    <button className={field} disabled={unknownPrices && s.groupQuery.maxTotalPrice!==null} onClick={s.runGroupFinder}>Find group</button>{' '}
     <button className={field} disabled={!s.groupPreviewIds.length} onClick={s.applyGroup}>Select These Seats</button>
     {s.groupError&&<p role="alert">{s.groupError}</p>}
-    {s.groupResult&&<div className="space-y-1">{!s.groupResult.best&&<p>No strict match. Alternatives explicitly relax constraints:</p>}{[...(s.groupResult.best?[s.groupResult.best]:[]),...s.groupResult.nearMatches].map((g,i)=><button key={i} className={`${field} block text-left`} onClick={()=>choose(g)}>{g.seats.map(x=>x.id).join(', ')} · {g.kind} · ₹{g.totalPrice} · worst {Math.min(...g.memberScores.map(x=>x.score)).toFixed(1)} · {g.explanation} {g.relaxedConstraints.length?`Relaxed: ${g.relaxedConstraints.join(', ')}`:''}</button>)}</div>}
+    {s.groupResult&&<div className="space-y-1">{!s.groupResult.best&&<p>No strict match. Alternatives explicitly relax constraints:</p>}{[...(s.groupResult.best?[s.groupResult.best]:[]),...s.groupResult.nearMatches].map((g,i)=><button key={i} className={`${field} block text-left`} onClick={()=>choose(g)}>{g.seats.map(x=>x.id).join(', ')} · {g.kind} · {embed && g.seats.some(seat=>seat.price<=0)?"Price unavailable":`₹${g.totalPrice}`} · worst {Math.min(...g.memberScores.map(x=>x.score)).toFixed(1)} · {embed && g.seats.some(seat=>seat.price<=0)?"Group ranking uses modeled viewing geometry.":g.explanation} {g.relaxedConstraints.length?`Relaxed: ${g.relaxedConstraints.join(', ')}`:''}</button>)}</div>}
    </div>}
    {tab==='Crowd Sim'&&<div className="space-y-2"><p className="font-semibold text-sky-300">Simulation preview — booking inventory is unchanged.</p><div className="flex flex-wrap gap-2">
     <label>Scenario <select className={field} value={s.occupancyScenario.mode} onChange={e=>s.setOccupancyScenario({mode:e.target.value as typeof s.occupancyScenario.mode})}>{['live','empty','partial','full','randomized','worst-case'].map(x=><option key={x} value={x}>{x==='live'?'Live Inventory':x}</option>)}</select></label>

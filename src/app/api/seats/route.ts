@@ -9,7 +9,8 @@ import { SandboxPaymentError, SandboxPaymentProvider } from '@/server/booking/pa
 
 export const dynamic = 'force-dynamic';
 const mutation = z.discriminatedUnion('action', [
-  z.object({ action: z.enum(['lock', 'unlock']), showtime: z.string().min(1).max(200).optional(), showtimeId: z.string().min(1).max(200).optional(), ids: z.array(z.string().min(1).max(100)).min(1).max(8) }).strict(),
+  z.object({ action: z.literal('lock'), showtime: z.string().min(1).max(200).optional(), showtimeId: z.string().min(1).max(200).optional(), ids: z.array(z.string().min(1).max(100)).min(1).max(8) }).strict(),
+  z.object({ action: z.literal('unlock'), showtime: z.string().min(1).max(200).optional(), showtimeId: z.string().min(1).max(200).optional(), ids: z.array(z.string().min(1).max(100)).min(1).max(8), holdIds: z.array(z.string().uuid()).min(1).max(8) }).strict(),
   z.object({ action: z.literal('book'), showtime: z.string().min(1).max(200).optional(), showtimeId: z.string().min(1).max(200).optional(), ids: z.array(z.string().min(1).max(100)).min(1).max(8), payment: z.enum(['approved','declined']) }).strict(),
   z.object({ action: z.literal('cancel'), bookingId: z.string().uuid(), showtime: z.string().min(1).max(200).optional(), showtimeId: z.string().min(1).max(200).optional() }).strict(),
 ]);
@@ -30,7 +31,7 @@ export async function GET(request: NextRequest) {
     const service = createBookingService(db);
     if (request.nextUrl.searchParams.get('reservations') === '1') {
       if (!user) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
-      return NextResponse.json({ ...(await service.getUserActiveReservations(user.id)), serverTime: Date.now() }, { headers: { 'Cache-Control': 'no-store' } });
+      return NextResponse.json(await service.getUserActiveReservations(user.id), { headers: { 'Cache-Control': 'no-store' } });
     }
     if (!showtime || !await ensureShowtime(db, showtime)) return NextResponse.json({ error: 'Unknown showtime' }, { status: 404 });
     return NextResponse.json(await service.getSeatSnapshot(showtime, user?.id), { headers: { 'Cache-Control': 'no-store' } });
@@ -51,7 +52,7 @@ export async function POST(request: NextRequest) {
     const service = createBookingService(db, undefined, new SandboxPaymentProvider(input.action === 'book' && input.payment === 'declined'));
     let bookingId: string | undefined;
     if (input.action === 'lock') await service.lockSeats(user.id, showtimeId, input.ids);
-    else if (input.action === 'unlock') await service.unlockSeats(user.id, showtimeId, input.ids);
+    else if (input.action === 'unlock') await service.unlockSeats(user.id, showtimeId, input.ids, input.holdIds);
     else bookingId = (await service.confirmBooking(user.id, showtimeId, input.ids, request.headers.get('Idempotency-Key') ?? '')).bookingId;
     return NextResponse.json({ ...(await service.getSeatSnapshot(showtimeId, user.id)), bookingId }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) { return failure(error); }

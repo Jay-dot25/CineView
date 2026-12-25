@@ -3,7 +3,7 @@
   "name": "CineView 3D: seat maps in three dimensions",
   "short_name": "CineView 3D",
   "version": "2.0.1",
-  "description": "Adds one compact button to a live seat-layout page and opens that exact auditorium in 3D. Never opens anything by itself.",
+  "description": "Explore modeled 3D views of compatible seat maps. Verify your choices and complete booking on the cinema website.",
   "permissions": [
     "storage",
     "activeTab",
@@ -72,21 +72,6 @@
       ],
       "run_at": "document_idle",
       "all_frames": false
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "content.css"
-      ],
-      "matches": [
-        "*://*.bookmyshow.com/*",
-        "*://bookmyshow.com/*",
-        "https://*.district.in/*",
-        "https://district.in/*",
-        "http://localhost/*",
-        "http://127.0.0.1/*"
-      ]
     }
   ]
 }
